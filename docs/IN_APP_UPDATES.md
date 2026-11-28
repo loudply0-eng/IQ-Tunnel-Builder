@@ -70,9 +70,9 @@ the app cannot silently install an APK.
   local Android notification immediately. This reuses the manifest result that
   has already passed the Dart Ed25519 verification.
 - After notification permission is enabled, WorkManager schedules a unique
-  background check approximately every six hours. Android may defer this
+  background check approximately every hour. Android may defer this
   deferrable work according to battery, idle, and system scheduling policies;
-  six hours is the requested interval, not an exact delivery deadline.
+  one hour is the requested interval, not an exact delivery deadline.
 - Background verification uses Android's platform Ed25519 provider, available
   from API 33. Devices below Android 13 keep the existing signed check when
   IQ Tunnel is opened and can still receive its foreground notification, but
