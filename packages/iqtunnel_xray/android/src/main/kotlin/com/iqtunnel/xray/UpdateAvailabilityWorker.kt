@@ -245,7 +245,7 @@ internal class UpdateAvailabilityWorker(
                 .build()
             val request = PeriodicWorkRequest.Builder(
                 UpdateAvailabilityWorker::class.java,
-                6,
+                1,
                 TimeUnit.HOURS,
             )
                 .setConstraints(constraints)
