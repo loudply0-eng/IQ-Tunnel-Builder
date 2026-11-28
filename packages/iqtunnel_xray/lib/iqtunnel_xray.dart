@@ -25,6 +25,36 @@ class IqTunnelXray {
   static Future<void> disconnect() =>
       _methods.invokeMethod<void>('disconnect');
 
+  static Future<bool> areUpdateNotificationsEnabled() async =>
+      await _methods.invokeMethod<bool>('areUpdateNotificationsEnabled') ?? false;
+
+  static Future<void> scheduleUpdateNotifications() async {
+    await _methods.invokeMethod<bool>('scheduleUpdateNotifications');
+  }
+
+  static Future<bool> notifyUpdateAvailable({
+    required String version,
+    required int buildNumber,
+    String notes = '',
+  }) async =>
+      await _methods.invokeMethod<bool>(
+        'notifyUpdateAvailable',
+        <String, Object?>{
+          'version': version,
+          'buildNumber': buildNumber,
+          'notes': notes,
+        },
+      ) ??
+      false;
+
+  static Future<bool> requestUpdateNotificationsPermission() async =>
+      await _methods.invokeMethod<bool>('requestUpdateNotificationsPermission') ??
+      false;
+
+  static Future<void> openUpdateNotificationSettings() async {
+    await _methods.invokeMethod<void>('openUpdateNotificationSettings');
+  }
+
   static Future<bool> isRunning() async =>
       await _methods.invokeMethod<bool>('isRunning') ?? false;
 
