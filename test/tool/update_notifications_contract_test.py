@@ -83,6 +83,7 @@ class UpdateNotificationContractTests(unittest.TestCase):
         self.assertIn("IqTunnelXray.notifyUpdateAvailable(", self.app)
         self.assertIn("with WidgetsBindingObserver", self.app)
         self.assertIn("didChangeAppLifecycleState", self.app)
+        self.assertIn("_refreshUpdateNotificationsAndCheck()", self.app)
 
     def test_manifest_permission_is_present_in_plugin_manifest(self):
         self.assertRegex(
