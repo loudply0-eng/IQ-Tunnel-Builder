@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show LicenseEntryWithLineBreaks, LicenseRegistry, kReleaseMode;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:http/http.dart' as http;
+import 'package:iqtunnel_xray/iqtunnel_xray.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
@@ -60,6 +61,7 @@ class _IqTunnelAppState extends State<IqTunnelApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadAppearance();
   }
 
@@ -115,8 +117,8 @@ class _IqTunnelAppState extends State<IqTunnelApp> {
 
 
 const Map<String, Map<String, String>> _translations = {
-  'ar': {'checking':'جارٍ الفحص...','settings':'الإعدادات','language':'لغة التطبيق','updates':'تحديثات التطبيق','checkUpdates':'فحص تحديثات التطبيق','serviceUnavailable':'خدمة التحديثات غير متاحة حالياً. حاول لاحقاً.','networkError':'تعذر الاتصال بخدمة التحديثات. تحقق من الإنترنت.','invalidUpdate':'بيانات التحديث غير صالحة أو تعذر التحقق منها.','tagline':'اتصل بلا حدود','connectionDev':'محرك الاتصال قيد التطوير','version':'الإصدار','about':'حول التطبيق','automatic':'يمكن تغيير اللغة في أي وقت.','latest':'أنت تستخدم أحدث إصدار من IQ Tunnel.','newUpdate':'تحديث جديد متوفر','later':'لاحقاً','downloadInstall':'تنزيل وتثبيت'},
-  'en': {'checking':'Checking...','settings':'Settings','language':'App language','updates':'App updates','checkUpdates':'Check for app updates','serviceUnavailable':'The update service is not available yet. Please try again later.','networkError':'Could not connect to the update service. Check your internet.','invalidUpdate':'Update information is invalid or could not be verified.','tagline':'CONNECT WITHOUT LIMITS','connectionDev':'Connection engine is under development','version':'Version','about':'About','automatic':'You can change the language at any time.','latest':'You are using the latest version of IQ Tunnel.','newUpdate':'New update available','later':'Later','downloadInstall':'Download and install'},
+  'ar': {'checking':'جارٍ الفحص...','settings':'الإعدادات','language':'لغة التطبيق','updates':'تحديثات التطبيق','checkUpdates':'فحص تحديثات التطبيق','serviceUnavailable':'خدمة التحديثات غير متاحة حالياً. حاول لاحقاً.','networkError':'تعذر الاتصال بخدمة التحديثات. تحقق من الإنترنت.','invalidUpdate':'بيانات التحديث غير صالحة أو تعذر التحقق منها.','tagline':'اتصل بلا حدود','connectionDev':'محرك الاتصال قيد التطوير','version':'الإصدار','about':'حول التطبيق','automatic':'يمكن تغيير اللغة في أي وقت.','latest':'أنت تستخدم أحدث إصدار من IQ Tunnel.','newUpdate':'تحديث جديد متوفر','later':'لاحقاً','downloadInstall':'تنزيل وتثبيت','updateNotifications':'إشعارات التحديثات','updateNotificationsHint':'فعّل التنبيهات حتى يصلك إشعار عند توفر إصدار جديد، حتى لو التطبيق مغلق.','updateNotificationsEnabled':'تم تفعيل إشعارات التحديثات.','updateNotificationsOpenSettings':'لم تُفعّل الإشعارات. اسمح لإشعارات IQ Tunnel من إعدادات أندرويد.'},
+  'en': {'checking':'Checking...','settings':'Settings','language':'App language','updates':'App updates','checkUpdates':'Check for app updates','serviceUnavailable':'The update service is not available yet. Please try again later.','networkError':'Could not connect to the update service. Check your internet.','invalidUpdate':'Update information is invalid or could not be verified.','tagline':'CONNECT WITHOUT LIMITS','connectionDev':'Connection engine is under development','version':'Version','about':'About','automatic':'You can change the language at any time.','latest':'You are using the latest version of IQ Tunnel.','newUpdate':'New update available','later':'Later','downloadInstall':'Download and install','updateNotifications':'Update notifications','updateNotificationsHint':'Get notified when a new version is available, even while the app is closed.','updateNotificationsEnabled':'Update notifications are enabled.','updateNotificationsOpenSettings':'Notifications are still off. Allow IQ Tunnel notifications in Android settings.'},
   'ku': {'settings':'ڕێکخستنەکان','language':'زمانی ئەپەکە','updates':'نوێکردنەوەی ئەپەکە','checkUpdates':'پشکنینی نوێکردنەوە','serviceUnavailable':'خزمەتگوزاری نوێکردنەوە ئێستا بەردەست نییە.','networkError':'نەتوانرا پەیوەندی بە خزمەتگوزاری نوێکردنەوەوە بکرێت.','invalidUpdate':'زانیاری نوێکردنەوە نادروستە.','tagline':'بێ سنوور پەیوەندی بکە','connectionDev':'موتۆری پەیوەندی لەژێر گەشەپێداندایە','version':'وەشان','about':'دەربارەی ئەپەکە','automatic':'دەتوانیت هەر کاتێک زمان بگۆڕیت.','latest':'نوێترین وەشانی IQ Tunnel بەکاردەهێنیت.','newUpdate':'نوێکردنەوەی نوێ بەردەستە','later':'دواتر','downloadInstall':'داگرتن و دامەزراندن'},
   'kmr': {'settings':'Mîheng','language':'Zimanê sepanê','updates':'Nûkirinên sepanê','checkUpdates':'Nûkirinan kontrol bike','serviceUnavailable':'Xizmeta nûkirinê niha ne berdest e.','networkError':'Girêdan bi xizmeta nûkirinê re pêk nehat.','invalidUpdate':'Agahiyên nûkirinê ne derbasdar in.','tagline':'BÊ SÎNOR GIRÊ BIDE','connectionDev':'Motora girêdanê di pêşveçûnê de ye','version':'Guherto','about':'Derbarê sepanê','automatic':'Tu dikarî zimanê biguherînî.','latest':'Tu guhertoya herî nû ya IQ Tunnel bi kar tînî.','newUpdate':'Nûkirineke nû heye','later':'Paşê','downloadInstall':'Daxîne û saz bike'},
   'tr': {'settings':'Ayarlar','language':'Uygulama dili','updates':'Uygulama güncellemeleri','checkUpdates':'Güncellemeleri kontrol et','serviceUnavailable':'Güncelleme hizmeti şu anda kullanılamıyor.','networkError':'Güncelleme hizmetine bağlanılamadı.','invalidUpdate':'Güncelleme bilgileri geçersiz.','tagline':'SINIRLAR OLMADAN BAĞLAN','connectionDev':'Bağlantı motoru geliştirme aşamasında','version':'Sürüm','about':'Hakkında','automatic':'Dili istediğiniz zaman değiştirebilirsiniz.','latest':'En son IQ Tunnel sürümünü kullanıyorsunuz.','newUpdate':'Yeni güncelleme mevcut','later':'Daha sonra','downloadInstall':'İndir ve yükle'},
@@ -706,6 +708,7 @@ class SettingsPage extends StatefulWidget {
     required this.accentColor,
     required this.onLanguageChanged,
     required this.onCheckUpdates,
+    required this.onEnableUpdateNotifications,
     required this.onThemeModeChanged,
     required this.onAccentColorChanged,
     required this.onShowAbout,
@@ -717,6 +720,7 @@ class SettingsPage extends StatefulWidget {
   final Color accentColor;
   final ValueChanged<String> onLanguageChanged;
   final VoidCallback onCheckUpdates;
+  final VoidCallback onEnableUpdateNotifications;
   final ValueChanged<ThemeMode> onThemeModeChanged;
   final ValueChanged<Color> onAccentColorChanged;
   final VoidCallback onShowAbout;
@@ -869,6 +873,16 @@ class _SettingsPageState extends State<SettingsPage> {
                 onTap: widget.onCheckUpdates,
               ),
             ),
+            const SizedBox(height: 10),
+            Card(
+              child: ListTile(
+                leading: Icon(Icons.notifications_active_outlined, color: colors.primary),
+                title: Text(t('updateNotifications')),
+                subtitle: Text(t('updateNotificationsHint')),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: widget.onEnableUpdateNotifications,
+              ),
+            ),
             const SizedBox(height: 12),
             Card(
               child: ListTile(
@@ -933,7 +947,7 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   bool checking = false;
   String language = 'ar';
   bool downloading = false;
@@ -954,6 +968,8 @@ class _HomePageState extends State<HomePage> {
   bool trafficStatsAvailable = false;
   StreamSubscription<VpnEngineState>? _tunnelStateSubscription;
   StreamSubscription<VpnTrafficStats>? _tunnelStatsSubscription;
+  bool _updateNotificationsInitialized = false;
+  DateTime? _lastAutomaticUpdateCheck;
 
   @override
   void initState() {
@@ -967,17 +983,73 @@ class _HomePageState extends State<HomePage> {
       // Check for a signed update after the first frame so the home screen is
       // ready before any update dialog is presented. Debug and test builds do
       // not contact the production update service automatically.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _checkUpdates(automatic: true);
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted) return;
+        await _initializeUpdateNotifications();
+        if (!mounted) return;
+        _updateNotificationsInitialized = true;
+        await _checkUpdates(automatic: true);
       });
     }
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed || !_updateNotificationsInitialized) {
+      return;
+    }
+    final lastCheck = _lastAutomaticUpdateCheck;
+    if (lastCheck == null ||
+        DateTime.now().difference(lastCheck) >= const Duration(minutes: 1)) {
+      unawaited(_checkUpdates(automatic: true));
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _tunnelStateSubscription?.cancel();
     _tunnelStatsSubscription?.cancel();
     super.dispose();
+  }
+
+  Future<void> _initializeUpdateNotifications() async {
+    if (!Platform.isAndroid) return;
+    try {
+      if (await IqTunnelXray.areUpdateNotificationsEnabled()) {
+        await IqTunnelXray.scheduleUpdateNotifications();
+        return;
+      }
+      final prefs = await SharedPreferences.getInstance();
+      const promptKey = 'update_notifications_permission_prompted';
+      if (prefs.getBool(promptKey) == true) return;
+      // Save before requesting permission so a denial does not cause
+      // Android's permission prompt to appear on every app launch.
+      await prefs.setBool(promptKey, true);
+      final granted = await IqTunnelXray.requestUpdateNotificationsPermission();
+      if (granted) await IqTunnelXray.scheduleUpdateNotifications();
+    } catch (_) {
+      // Notification setup must never block VPN startup or update checking.
+    }
+  }
+
+  Future<void> _enableUpdateNotifications() async {
+    if (!Platform.isAndroid) return;
+    try {
+      var enabled = await IqTunnelXray.areUpdateNotificationsEnabled();
+      if (!enabled) {
+        enabled = await IqTunnelXray.requestUpdateNotificationsPermission();
+      }
+      if (enabled) {
+        await IqTunnelXray.scheduleUpdateNotifications();
+        if (mounted) _showMessage(_t('updateNotificationsEnabled'));
+      } else {
+        await IqTunnelXray.openUpdateNotificationSettings();
+        if (mounted) _showMessage(_t('updateNotificationsOpenSettings'));
+      }
+    } catch (error) {
+      if (mounted) _showMessage('تعذر تفعيل إشعارات التحديثات: $error');
+    }
   }
 
   Future<void> _loadLanguage() async {
@@ -1009,6 +1081,7 @@ class _HomePageState extends State<HomePage> {
         accentColor: widget.accentColor,
         onLanguageChanged: _setLanguage,
         onCheckUpdates: () => _checkUpdates(),
+        onEnableUpdateNotifications: _enableUpdateNotifications,
         onThemeModeChanged: widget.onThemeModeChanged,
         onAccentColorChanged: widget.onAccentColorChanged,
         onShowAbout: _openAbout,
@@ -1246,6 +1319,7 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _checkUpdates({bool automatic = false}) async {
     if (checking || downloading) return;
+    if (automatic) _lastAutomaticUpdateCheck = DateTime.now();
     setState(() {
       checking = true;
       if (!automatic) status = _t('checking');
@@ -1262,6 +1336,18 @@ class _HomePageState extends State<HomePage> {
       } else {
         if (!automatic) {
           setState(() => status = '${_t('newUpdate')} ${update.version}');
+        } else if (Platform.isAndroid) {
+          // UpdateService has already verified the Ed25519 manifest. The
+          // native bridge deduplicates notifications by build number.
+          try {
+            await IqTunnelXray.notifyUpdateAvailable(
+              version: update.version,
+              buildNumber: update.buildNumber,
+              notes: update.notes,
+            );
+          } catch (_) {
+            // A notification failure must not block the signed update flow.
+          }
         }
         await _showUpdateDialog(update, service);
       }
