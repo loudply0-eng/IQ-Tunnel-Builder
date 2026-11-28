@@ -11,6 +11,7 @@ DART_BRIDGE = PLUGIN / "lib" / "iqtunnel_xray.dart"
 APP = ROOT / "lib" / "main.dart"
 MANIFEST = ANDROID / "src" / "main" / "AndroidManifest.xml"
 GRADLE = ANDROID / "build.gradle.kts"
+KEEP_RULES = ANDROID / "consumer-rules.pro"
 
 PUBLIC_KEY = "4eOsYpXniRBp1ZTJjq5c3HbDW8tCvWbv1fr5PLVl+sk="
 MANIFEST_URL = "https://mahmoudaljuorany.store/updates/iq-tunnel/manifest.json"
@@ -25,9 +26,16 @@ class UpdateNotificationContractTests(unittest.TestCase):
         cls.app = APP.read_text(encoding="utf-8")
         cls.manifest = MANIFEST.read_text(encoding="utf-8")
         cls.gradle = GRADLE.read_text(encoding="utf-8")
+        cls.keep_rules = KEEP_RULES.read_text(encoding="utf-8")
 
     def test_work_manager_dependency_is_pinned(self):
         self.assertIn('implementation("androidx.work:work-runtime:2.10.5")', self.gradle)
+
+    def test_work_manager_worker_class_survives_r8_for_persisted_jobs(self):
+        self.assertIn(
+            "-keep class com.iqtunnel.xray.UpdateAvailabilityWorker { *; }",
+            self.keep_rules,
+        )
 
     def test_background_worker_uses_pinned_https_manifest_and_ed25519_key(self):
         self.assertIn(MANIFEST_URL, self.worker)
@@ -42,7 +50,7 @@ class UpdateNotificationContractTests(unittest.TestCase):
         self.assertIn("MAX_MANIFEST_BYTES = 64 * 1024", self.worker)
         self.assertIn("MAX_REDIRECTS = 5", self.worker)
 
-    def test_periodic_checks_require_network_and_run_every_six_hours(self):
+    def test_periodic_checks_require_network_and_run_hourly(self):
         self.assertIn("setRequiredNetworkType(NetworkType.CONNECTED)", self.worker)
         self.assertIn("UpdateAvailabilityWorker::class.java", self.worker)
         self.assertIn("1,\n                TimeUnit.HOURS", self.worker)
