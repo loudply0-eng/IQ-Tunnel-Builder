@@ -998,10 +998,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (state != AppLifecycleState.resumed || !_updateNotificationsInitialized) {
       return;
     }
+    unawaited(_refreshUpdateNotificationsAndCheck());
+  }
+
+  Future<void> _refreshUpdateNotificationsAndCheck() async {
+    // A user may have enabled notifications in Android settings while IQ Tunnel
+    // was in the background. Re-schedule WorkManager when the app resumes.
+    await _initializeUpdateNotifications();
+    if (!mounted) return;
     final lastCheck = _lastAutomaticUpdateCheck;
     if (lastCheck == null ||
         DateTime.now().difference(lastCheck) >= const Duration(minutes: 1)) {
-      unawaited(_checkUpdates(automatic: true));
+      await _checkUpdates(automatic: true);
     }
   }
 
