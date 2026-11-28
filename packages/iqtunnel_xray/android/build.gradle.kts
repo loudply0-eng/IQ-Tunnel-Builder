@@ -34,4 +34,6 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
 
 dependencies {
     implementation(files("libs/libXray.jar"))
+    // Periodic, deferrable signed update checks while the app is not open.
+    implementation("androidx.work:work-runtime:2.10.5")
 }
