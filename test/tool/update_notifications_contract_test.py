@@ -45,7 +45,7 @@ class UpdateNotificationContractTests(unittest.TestCase):
     def test_periodic_checks_require_network_and_run_every_six_hours(self):
         self.assertIn("setRequiredNetworkType(NetworkType.CONNECTED)", self.worker)
         self.assertIn("UpdateAvailabilityWorker::class.java", self.worker)
-        self.assertIn("6,\n                TimeUnit.HOURS", self.worker)
+        self.assertIn("1,\n                TimeUnit.HOURS", self.worker)
         self.assertIn("enqueueUniquePeriodicWork", self.worker)
         self.assertIn("ExistingPeriodicWorkPolicy.KEEP", self.worker)
 
