@@ -6,3 +6,8 @@
 # Preserve generated libXray binding classes and callback interfaces crossing
 # the JNI boundary. Their Java names and signatures must remain stable.
 -keep class libXray.** { *; }
+
+# WorkManager persists the fully qualified Worker name and recreates it
+# reflectively after process death and across app upgrades. Keep the class,
+# constructor and members stable so scheduled checks survive R8 and OTA updates.
+-keep class com.iqtunnel.xray.UpdateAvailabilityWorker { *; }

@@ -60,3 +60,29 @@ On Android 8.0 and newer, the first in-app update may open the system
 before downloading and resumes only after the user grants it. Android's
 package installer still displays its own final confirmation. This is expected;
 the app cannot silently install an APK.
+
+## Update availability notifications
+
+- On Android 13 and newer, IQ Tunnel asks for notification permission once. The
+  Settings screen also has an **Update notifications** entry so permission can
+  be enabled later or reopened in Android settings.
+- When a foreground signed update check finds a new build, the app can post a
+  local Android notification immediately. This reuses the manifest result that
+  has already passed the Dart Ed25519 verification.
+- After notification permission is enabled, WorkManager schedules a unique
+  background check approximately every hour. Android may defer this
+  deferrable work according to battery, idle, and system scheduling policies;
+  one hour is the requested interval, not an exact delivery deadline.
+- Background verification uses Android's platform Ed25519 provider, available
+  from API 33. Devices below Android 13 keep the existing signed check when
+  IQ Tunnel is opened and can still receive its foreground notification, but
+  they do not use this background worker.
+- The background worker follows HTTPS redirects only, caps the manifest at
+  64 KiB, verifies the pinned Ed25519 signature, compares the build number
+  against the installed application, and records the last notified build to
+  avoid repeating the same notification.
+- The notification opens IQ Tunnel. When returning to the foreground, the app
+  rechecks the signed manifest even when its Flutter screen was already alive.
+  It then downloads the APK, validates SHA-256, and hands it to Android's
+  package installer. The user must approve installation; notifications never
+  install an APK silently.
