@@ -54,7 +54,7 @@ class IqTunnelApp extends StatefulWidget {
   State<IqTunnelApp> createState() => _IqTunnelAppState();
 }
 
-class _IqTunnelAppState extends State<IqTunnelApp> {
+class _IqTunnelAppState extends State<IqTunnelApp> with WidgetsBindingObserver {
   ThemeMode _themeMode = ThemeMode.dark;
   Color _accentColor = appThemePalettes.first.color;
 
