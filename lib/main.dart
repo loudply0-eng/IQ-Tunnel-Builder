@@ -54,14 +54,13 @@ class IqTunnelApp extends StatefulWidget {
   State<IqTunnelApp> createState() => _IqTunnelAppState();
 }
 
-class _IqTunnelAppState extends State<IqTunnelApp> with WidgetsBindingObserver {
+class _IqTunnelAppState extends State<IqTunnelApp> {
   ThemeMode _themeMode = ThemeMode.dark;
   Color _accentColor = appThemePalettes.first.color;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     _loadAppearance();
   }
 
@@ -976,8 +975,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     super.initState();
     _loadVersion();
     _loadLanguage();
+    WidgetsBinding.instance.addObserver(this);
     _profilesLoadFuture = _loadProfiles();
-    _initializeVpnEngine();
+    // Initialize the Dart VPN adapter only after the first frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_initializeVpnEngine());
+    });
 
     if (widget.automaticUpdateCheckEnabled ?? kReleaseMode) {
       // Check for a signed update after the first frame so the home screen is
@@ -1115,6 +1118,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Future<void> _initializeVpnEngine() async {
     try {
       await _vpnEngine.initialize();
+      if (!mounted) return;
       _tunnelStateSubscription = _vpnEngine.watchConnectionState().listen((state) {
         if (!mounted) return;
         setState(() {
