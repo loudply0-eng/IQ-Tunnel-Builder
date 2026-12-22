@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'tunnel_preferences.dart';
+import 'network_diagnostics_page.dart';
 
 class TunnelSettingsPage extends StatefulWidget {
   const TunnelSettingsPage({super.key});
@@ -70,7 +71,20 @@ class _TunnelSettingsPageState extends State<TunnelSettingsPage> {
   Widget build(BuildContext context) => Directionality(
     textDirection: TextDirection.rtl,
     child: Scaffold(
-      appBar: AppBar(title: const Text('إعدادات اتصال VPN')),
+      appBar: AppBar(
+        title: const Text('إعدادات اتصال VPN'),
+        actions: [
+          IconButton(
+            tooltip: 'تشخيص الشبكة والمشاركة',
+            icon: const Icon(Icons.network_check),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const NetworkDiagnosticsPage(),
+              ),
+            ),
+          ),
+        ],
+      ),
       body: loading
         ? Center(child: error == null ? const CircularProgressIndicator() : Text(error!))
         : ListView(
