@@ -1,5 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'tunnel_preferences.dart';
+import 'subscription_loader.dart';
 import 'dart:math' as math;
 
 import 'libxray_api.dart';
@@ -97,6 +100,7 @@ class LibXrayVpnEngineAdapter implements VpnEngine {
   StreamSubscription<Map<String, Object?>>? _eventSubscription;
   VpnEngineStatus _status = VpnEngineStatus.disconnected;
   String? _lastError;
+  bool _routeAppForSession = false;
 
   @override
   VpnEngineStatus get status => _status;
@@ -207,13 +211,18 @@ class LibXrayVpnEngineAdapter implements VpnEngine {
     Duration timeout = const Duration(seconds: 45),
   }) async {
     final outbounds = await _outboundsFor(payload);
-    final xrayJson = XrayClientConfigBuilder.fromOutbounds(outbounds);
+    final preferences = await TunnelPreferences.load();
+    final config = jsonDecode(XrayClientConfigBuilder.fromOutbounds(outbounds))
+        as Map<String, dynamic>;
+    config['iqtunnelAndroid'] = preferences.toAndroidJson();
+    final xrayJson = jsonEncode(config);
+    _routeAppForSession = preferences.routeApp;
     _lastError = null;
     _setStatus(VpnEngineStatus.connecting);
     try {
       await _client.connect(xrayJson).timeout(timeout);
       final running = await _client.isRunning();
-      if (!running && _status != VpnEngineStatus.connected) {
+      if (!running) {
         throw StateError('The native Xray core did not remain running.');
       }
       if (_status != VpnEngineStatus.connected) {
@@ -224,6 +233,42 @@ class LibXrayVpnEngineAdapter implements VpnEngine {
       _lastError = 'تعذر إنشاء نفق VPN. تحقق من الإذن وملف الاتصال والشبكة.';
       _setStatus(VpnEngineStatus.disconnected, error: _lastError);
       throw StateError(_lastError!);
+    }
+  }
+
+  /// This is an app-level HTTPS reachability check, not a proof of
+  /// all-device routing or UDP connectivity. Never test via the bypassed app.
+  Future<String> checkConnectivity() async {
+    if (_status != VpnEngineStatus.connected || !await _client.isRunning()) {
+      return 'النفق غير مشغّل.';
+    }
+    if (!_routeAppForSession) {
+      return 'فعّل مرور التطبيق عبر النفق من إعدادات الاتصال ثم أعد الاتصال لإجراء الاختبار.';
+    }
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 8)
+      ..findProxy = (_) => 'DIRECT';
+    final watch = Stopwatch()..start();
+    try {
+      final result = await (() async {
+        final request = await client.getUrl(
+          Uri.parse('https://connectivitycheck.gstatic.com/generate_204'),
+        );
+        request.followRedirects = false;
+        final response = await request.close();
+        return response.statusCode;
+      })().timeout(const Duration(seconds: 12));
+      if (_status != VpnEngineStatus.connected || !await _client.isRunning()) {
+        return 'تغيّرت حالة النفق أثناء الاختبار؛ أعد المحاولة.';
+      }
+      if (result == 204) {
+        return 'نجح اختبار HTTPS أثناء الاتصال (${watch.elapsedMilliseconds} ms).';
+      }
+      return 'لم ينجح اختبار HTTPS (HTTP $result).';
+    } catch (_) {
+      return 'تعذّر الوصول إلى عنوان الاختبار عبر HTTPS. افحص السيرفر وDNS وMTU.';
+    } finally {
+      client.close(force: true);
     }
   }
 
@@ -262,13 +307,19 @@ class LibXrayVpnEngineAdapter implements VpnEngine {
   }
 
   Future<List<Map<String, dynamic>>> _outboundsFor(String payload) async {
-    final compatible = ShareLinkCompatibilityParser.extract(payload);
+    final resolved = await const SubscriptionLoader().resolve(payload);
+    final compatible = ShareLinkCompatibilityParser.extract(resolved);
     if (compatible.remaining.isEmpty) {
       return compatible.outbounds;
     }
 
-    final nativeOutbounds =
-        await _client.convertShareLinksToOutbounds(compatible.remaining);
+    final List<Map<String, dynamic>> nativeOutbounds;
+    try {
+      nativeOutbounds = await _client.convertShareLinksToOutbounds(compatible.remaining);
+    } catch (_) {
+      if (compatible.outbounds.isNotEmpty) return compatible.outbounds;
+      throw const FormatException('لا يوجد سيرفر مدعوم في بيانات الاتصال.');
+    }
     return <Map<String, dynamic>>[
       ...compatible.outbounds,
       ...nativeOutbounds,
