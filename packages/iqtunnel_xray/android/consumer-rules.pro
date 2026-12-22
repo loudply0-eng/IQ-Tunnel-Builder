@@ -11,3 +11,9 @@
 # reflectively after process death and across app upgrades. Keep the class,
 # constructor and members stable so scheduled checks survive R8 and OTA updates.
 -keep class com.iqtunnel.xray.UpdateAvailabilityWorker { *; }
+
+# Room instantiates its generated databases through getDeclaredConstructor().
+# Full-mode R8 no longer implicitly keeps default constructors. Preserve the
+# name and no-argument constructor, including WorkDatabase_Impl at startup.
+-keep class * extends androidx.room.RoomDatabase { void <init>(); }
+-keep class androidx.work.impl.WorkDatabase_Impl { void <init>(); }
