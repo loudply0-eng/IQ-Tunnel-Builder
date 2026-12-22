@@ -52,6 +52,20 @@ void main() {
     expect(await store.readAll(), profiles);
   });
 
+  test('read profiles can be appended, edited and removed before encrypted save', () async {
+    final prefs = await SharedPreferences.getInstance();
+    final store = EncryptedProfileStore(
+      vault: EncryptedVault(keyStore: _MemoryKeyStore()), preferences: prefs,
+    );
+    await store.writeAll([{'id': '1', 'name': 'First'}]);
+    final profiles = await store.readAll();
+    profiles.add({'id': '2', 'name': 'Second'});
+    profiles[0] = {'id': '1', 'name': 'Updated'};
+    profiles.removeWhere((item) => item['id'] == '2');
+    await store.writeAll(profiles);
+    expect(await store.readAll(), [{'id': '1', 'name': 'Updated'}]);
+  });
+
   test('missing vault key preserves encrypted profiles without replacement', () async {
     final prefs = await SharedPreferences.getInstance();
     final originalKeys = _MemoryKeyStore();

@@ -1,5 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/services.dart';
+import 'tunnel_preferences.dart';
+import 'subscription_loader.dart';
 import 'dart:math' as math;
 
 import 'libxray_api.dart';
@@ -97,6 +100,7 @@ class LibXrayVpnEngineAdapter implements VpnEngine {
   StreamSubscription<Map<String, Object?>>? _eventSubscription;
   VpnEngineStatus _status = VpnEngineStatus.disconnected;
   String? _lastError;
+  bool _routeAppForSession = false;
 
   @override
   VpnEngineStatus get status => _status;
@@ -207,13 +211,18 @@ class LibXrayVpnEngineAdapter implements VpnEngine {
     Duration timeout = const Duration(seconds: 45),
   }) async {
     final outbounds = await _outboundsFor(payload);
-    final xrayJson = XrayClientConfigBuilder.fromOutbounds(outbounds);
+    final preferences = await TunnelPreferences.load();
+    final config = jsonDecode(XrayClientConfigBuilder.fromOutbounds(outbounds))
+        as Map<String, dynamic>;
+    config['iqtunnelAndroid'] = preferences.toAndroidJson();
+    final xrayJson = jsonEncode(config);
+    _routeAppForSession = preferences.routeApp;
     _lastError = null;
     _setStatus(VpnEngineStatus.connecting);
     try {
       await _client.connect(xrayJson).timeout(timeout);
       final running = await _client.isRunning();
-      if (!running && _status != VpnEngineStatus.connected) {
+      if (!running) {
         throw StateError('The native Xray core did not remain running.');
       }
       if (_status != VpnEngineStatus.connected) {
@@ -224,6 +233,25 @@ class LibXrayVpnEngineAdapter implements VpnEngine {
       _lastError = 'تعذر إنشاء نفق VPN. تحقق من الإذن وملف الاتصال والشبكة.';
       _setStatus(VpnEngineStatus.disconnected, error: _lastError);
       throw StateError(_lastError!);
+    }
+  }
+
+  /// Native VPN-bound reachability; never issues an unbound Dart request.
+  Future<String> checkConnectivity() async {
+    if (_status != VpnEngineStatus.connected) return 'النفق غير مشغّل.';
+    if (!_routeAppForSession) {
+      return 'فعّل مرور التطبيق عبر النفق من إعدادات الاتصال ثم أعد الاتصال لإجراء الاختبار.';
+    }
+    try {
+      final result = await const MethodChannel('iq_tunnel/libxray')
+          .invokeMethod<String>('probeActiveVpn');
+      if (_status != VpnEngineStatus.connected || result == 'unavailable') {
+        return 'ما قدرنا نثبت مسار الفحص داخل النفق؛ ما نستخدم الاتصال العادي.';
+      }
+      if (result == 'ok') return 'نجح فحص وصول هذا التطبيق عبر نفق VPN.';
+      return 'ما نجح فحص وصول هذا التطبيق عبر النفق.';
+    } catch (_) {
+      return 'فحص الوصول داخل النفق غير متاح على هذا الجهاز.';
     }
   }
 
@@ -262,13 +290,19 @@ class LibXrayVpnEngineAdapter implements VpnEngine {
   }
 
   Future<List<Map<String, dynamic>>> _outboundsFor(String payload) async {
-    final compatible = ShareLinkCompatibilityParser.extract(payload);
+    final resolved = await const SubscriptionLoader().resolve(payload);
+    final compatible = ShareLinkCompatibilityParser.extract(resolved);
     if (compatible.remaining.isEmpty) {
       return compatible.outbounds;
     }
 
-    final nativeOutbounds =
-        await _client.convertShareLinksToOutbounds(compatible.remaining);
+    final List<Map<String, dynamic>> nativeOutbounds;
+    try {
+      nativeOutbounds = await _client.convertShareLinksToOutbounds(compatible.remaining);
+    } catch (_) {
+      if (compatible.outbounds.isNotEmpty) return compatible.outbounds;
+      throw const FormatException('لا يوجد سيرفر مدعوم في بيانات الاتصال.');
+    }
     return <Map<String, dynamic>>[
       ...compatible.outbounds,
       ...nativeOutbounds,

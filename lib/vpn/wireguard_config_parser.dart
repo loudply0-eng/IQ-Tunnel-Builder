@@ -112,6 +112,12 @@ class WireGuardConfigParser {
         'persistentkeepalive',
       };
       final supported = inInterface ? interfaceKeys : peerKeys;
+      // AmneziaWG parameters change the actual wire protocol. Standard
+      // WireGuard cannot connect by silently dropping these settings.
+      if (inInterface && const {'jc', 'jmin', 'jmax', 's1', 's2', 's3', 's4',
+          'h1', 'h2', 'h3', 'h4', 'i1', 'i2', 'i3', 'i4', 'i5'}.contains(key)) {
+        throw const FormatException('ملف AmneziaWG يحتاج محرك AmneziaWG الأصلي؛ غير مدعوم بهذا المحرك.');
+      }
       if (!supported.contains(key)) {
         // Ignore OS-specific directives such as PostUp, Table and SaveConfig.
         // They are not part of the Xray client outbound model.
@@ -177,12 +183,15 @@ class WireGuardConfigParser {
       }
 
       final allowedIps = _splitList(peer['allowedips'], 'AllowedIPs');
+      if (allowedIps.isEmpty) {
+        // Xray defaults an omitted list to full IPv4 and IPv6 routes.
+        // Never widen the routes of an imported peer.
+        throw FormatException(peerLabel + ' must contain explicit AllowedIPs.');
+      }
       for (final cidr in allowedIps) {
         _validateCidr(cidr, 'AllowedIPs');
       }
-      if (allowedIps.isNotEmpty) {
-        xrayPeer['allowedIPs'] = allowedIps;
-      }
+      xrayPeer['allowedIPs'] = allowedIps;
 
       final keepAlive = peer['persistentkeepalive'];
       if (keepAlive != null) {
