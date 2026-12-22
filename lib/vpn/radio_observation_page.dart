@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
 import '../network/radio_observation.dart';
+import 'manual_band_comparison_page.dart';
 
 class RadioObservationPage extends StatefulWidget {
-  const RadioObservationPage({super.key});
+  final bool captureForComparison;
+  const RadioObservationPage({super.key, this.captureForComparison = false});
   @override
   State<RadioObservationPage> createState() => _RadioObservationPageState();
 }
@@ -14,6 +17,17 @@ class _RadioObservationPageState extends State<RadioObservationPage> {
   bool _explained = false;
   List<RadioObservation> _rows = const [];
   String? _message;
+  DateTime? _capturedAt;
+
+  CapturedPrimary? get _comparisonReading {
+    final primary = _rows.where((r) => r.role == ServingRole.primary).toList();
+    if (_capturedAt == null ||
+        primary.length != 1 ||
+        !primary.single.isFresh ||
+        primary.single.exactReportedBand == null)
+      return null;
+    return CapturedPrimary(primary.single, _capturedAt!);
+  }
 
   Future<void> _read() async {
     if (_busy) return;
@@ -22,10 +36,18 @@ class _RadioObservationPageState extends State<RadioObservationPage> {
         context: context,
         builder: (context) => AlertDialog(
           title: const Text('قراءة إشارة الهاتف'),
-          content: const Text('أندرويد يتطلب إذن الموقع الدقيق لقراءة معلومات الإشارة. نقرأ الإشارة فقط لما تضغط الزر، وما نخزن القياسات أو نرسلها. ما نقرأ إحداثيات موقعك.'),
+          content: const Text(
+            'أندرويد يتطلب إذن الموقع الدقيق لقراءة معلومات الإشارة. نقرأ الإشارة فقط لما تضغط الزر، وما نخزن القياسات أو نرسلها. ما نقرأ إحداثيات موقعك.',
+          ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')),
-            TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('متابعة')),
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('إلغاء'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('متابعة'),
+            ),
           ],
         ),
       );
@@ -36,13 +58,17 @@ class _RadioObservationPageState extends State<RadioObservationPage> {
       _busy = true;
       _rows = const [];
       _message = null;
+      _capturedAt = null;
     });
     try {
-      final result = await _channel.invokeMapMethod<String, Object?>('observeServingRadioOnce');
+      final result = await _channel.invokeMapMethod<String, Object?>(
+        'observeServingRadioOnce',
+      );
       if (!mounted) return;
       final rows = RadioObservation.decodeSnapshot(result?['cells']);
       final message = switch (result?['status']) {
-        'observed' => rows.isEmpty ? 'ما توفرت قراءة LTE أو NR مسجلة من الجهاز.' : null,
+        'observed' =>
+          rows.isEmpty ? 'ما توفرت قراءة LTE أو NR مسجلة من الجهاز.' : null,
         'ready' => 'الإذن متاح. اضغط قراءة الإشارة حتى ناخذ لقطة.',
         'permission' => 'ما حصلنا إذن الموقع الدقيق؛ القراءة ما تمت.',
         'cooldown' => 'انتظر 30 ثانية بين طلبات القراءة.',
@@ -50,7 +76,11 @@ class _RadioObservationPageState extends State<RadioObservationPage> {
         'unsupported' => 'الجهاز أو إصدار أندرويد ما يدعم هالقراءة.',
         _ => 'ما قدرنا نقرأ الإشارة هسه.',
       };
-      setState(() { _rows = rows; _message = message; });
+      setState(() {
+        _rows = rows;
+        _message = message;
+        _capturedAt = result?['status'] == 'observed' ? DateTime.now() : null;
+      });
     } on PlatformException {
       if (mounted) setState(() => _message = 'ما قدرنا نقرأ الإشارة هسه.');
     } on MissingPluginException {
@@ -60,7 +90,8 @@ class _RadioObservationPageState extends State<RadioObservationPage> {
     }
   }
 
-  String _reading(int? value, String unit) => value == null ? 'غير متاح' : '$value $unit';
+  String _reading(int? value, String unit) =>
+      value == null ? 'غير متاح' : '$value $unit';
 
   @override
   Widget build(BuildContext context) => Directionality(
@@ -70,29 +101,68 @@ class _RadioObservationPageState extends State<RadioObservationPage> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Text('قراءة يدوية فقط. ما تغيّر تردد الهاتف، وما نتحقق من تجميع الترددات.'),
+          const Text(
+            'قراءة يدوية فقط. ما تغيّر تردد الهاتف، وما نتحقق من تجميع الترددات.',
+          ),
           const SizedBox(height: 12),
-          FilledButton(onPressed: _busy ? null : _read,
-              child: Text(_busy ? 'جاي نقرا…' : 'اقرأ الإشارة')),
+          FilledButton(
+            onPressed: _busy ? null : _read,
+            child: Text(_busy ? 'جاي نقرا…' : 'اقرأ الإشارة'),
+          ),
           if (_message case final message?) Text(message),
-          for (final row in _rows) Card(child: ListTile(
-            title: Text(row.rat == RadioRat.lte ? 'LTE' : 'NR'),
-            subtitle: Text([
-              switch (row.role) {
-                ServingRole.primary => 'خلية خدمة رئيسية',
-                ServingRole.secondary => 'خلية خدمة ثانوية',
-                ServingRole.registered => 'خلية مسجّلة؛ الدور غير محدد',
-              },
-              switch (row.bandConfidence) {
-                BandConfidence.reportedSingle => 'تردد أبلغ عنه الجهاز: ${row.rat == RadioRat.lte ? 'B' : 'n'}${row.exactReportedBand}',
-                BandConfidence.ambiguous => 'تردد غير محسوم: ${row.reportedBands.join(', ')}',
-                BandConfidence.unavailable => 'التردد غير متاح',
-              },
-              if (!row.isFresh) 'قراءة قديمة أو وقتها غير معروف',
-              if (row.ageMs != null) 'عمر العينة وقت أخذها: ${row.ageMs! ~/ 1000} ث',
-              'RSRP: ${_reading(row.rsrpDbm, 'dBm')} • RSRQ: ${_reading(row.rsrqDb, 'dB')} • SINR: ${_reading(row.sinrDb, 'dB')}',
-            ].join('\n')),
-          )),
+          if (widget.captureForComparison)
+            FilledButton(
+              onPressed: _busy || _comparisonReading == null
+                  ? null
+                  : () => Navigator.of(context).pop(_comparisonReading),
+              child: const Text('استخدم هذه القراءة'),
+            )
+          else
+            TextButton(
+              onPressed: _busy
+                  ? null
+                  : () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => ManualBandComparisonPage(
+                          capture: (context) =>
+                              Navigator.of(context).push<CapturedPrimary>(
+                                MaterialPageRoute(
+                                  builder: (_) => const RadioObservationPage(
+                                    captureForComparison: true,
+                                  ),
+                                ),
+                              ),
+                        ),
+                      ),
+                    ),
+              child: const Text('قارن قياسات الإشارة'),
+            ),
+          for (final row in _rows)
+            Card(
+              child: ListTile(
+                title: Text(row.rat == RadioRat.lte ? 'LTE' : 'NR'),
+                subtitle: Text(
+                  [
+                    switch (row.role) {
+                      ServingRole.primary => 'خلية خدمة رئيسية',
+                      ServingRole.secondary => 'خلية خدمة ثانوية',
+                      ServingRole.registered => 'خلية مسجّلة؛ الدور غير محدد',
+                    },
+                    switch (row.bandConfidence) {
+                      BandConfidence.reportedSingle =>
+                        'تردد أبلغ عنه الجهاز: ${row.rat == RadioRat.lte ? 'B' : 'n'}${row.exactReportedBand}',
+                      BandConfidence.ambiguous =>
+                        'تردد غير محسوم: ${row.reportedBands.join(', ')}',
+                      BandConfidence.unavailable => 'التردد غير متاح',
+                    },
+                    if (!row.isFresh) 'قراءة قديمة أو وقتها غير معروف',
+                    if (row.ageMs != null)
+                      'عمر العينة وقت أخذها: ${row.ageMs! ~/ 1000} ث',
+                    'RSRP: ${_reading(row.rsrpDbm, 'dBm')} • RSRQ: ${_reading(row.rsrqDb, 'dB')} • SINR: ${_reading(row.sinrDb, 'dB')}',
+                  ].join('\n'),
+                ),
+              ),
+            ),
         ],
       ),
     ),
