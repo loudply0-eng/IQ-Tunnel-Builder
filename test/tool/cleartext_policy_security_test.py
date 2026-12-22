@@ -58,7 +58,7 @@ class CleartextPolicyTests(unittest.TestCase):
         direct_transports = {
             path.relative_to(ROOT).as_posix()
             for path in dart_files
-            if re.search(r"\\bHttpClient\\s*\\(", path.read_text(encoding="utf-8"))
+            if re.search(r"\bHttpClient\s*\(", path.read_text(encoding="utf-8"))
         }
         self.assertEqual(direct_transports, REVIEWED_DIRECT_TRANSPORTS)
 
@@ -70,7 +70,7 @@ class CleartextPolicyTests(unittest.TestCase):
             "https://connectivitycheck.gstatic.com/generate_204",
             connectivity,
         )
-        self.assertNotRegex(connectivity, r"Uri\\.parse\\('http://")
+        self.assertNotRegex(connectivity, r"Uri\.parse\('http://")
 
         subscription = (
             ROOT / "lib" / "vpn" / "subscription_loader.dart"
