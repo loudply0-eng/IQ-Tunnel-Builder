@@ -17,6 +17,7 @@ import 'app_theme.dart';
 import 'openwrt/openwrt_page.dart';
 import 'security/encrypted_profile_store.dart';
 import 'vpn/libxray_vpn_engine.dart';
+import 'vpn/share_link_endpoint.dart';
 import 'vpn/vpn_engine.dart';
 import 'vpn/tunnel_settings_page.dart';
 import 'update/android_package_installer.dart';
@@ -1350,49 +1351,138 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Future<void> _editProfile(Map<String, dynamic> profile) async {
     final id = profile['id']?.toString();
-    if (tunnelBusy || (activeProfileId == id &&
-        tunnelStatus == VpnEngineStatus.connected)) {
+    if (id == null || tunnelBusy ||
+        (activeProfileId == id && tunnelStatus == VpnEngineStatus.connected)) {
       _showMessage('اقطع الاتصال قبل تعديل السيرفر.');
       return;
     }
-    var name = profile['name']?.toString() ?? '';
-    var payload = _profilePayload(profile) ?? '';
-    final confirmed = await showDialog<bool>(
+    final originalPayload = _profilePayload(profile);
+    final originalName = profile['name']?.toString() ?? '';
+    final endpoint = ShareLinkEndpoint.tryParse(originalPayload ?? '');
+    var name = originalName;
+    var payload = originalPayload ?? '';
+    var host = endpoint?.host ?? '';
+    var port = endpoint?.port.toString() ?? '';
+    var rawMode = endpoint == null;
+    String? error;
+    final updated = await showDialog<String>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('تعديل السيرفر'),
-        content: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            TextFormField(initialValue: name, onChanged: (v) => name = v,
-              decoration: const InputDecoration(labelText: 'اسم السيرفر')),
-            TextFormField(initialValue: payload, onChanged: (v) => payload = v,
-              minLines: 4, maxLines: 8, autocorrect: false,
-              enableSuggestions: false, textDirection: TextDirection.ltr,
-              decoration: const InputDecoration(labelText: 'رابط الاتصال')),
-          ]),
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('تعديل السيرفر'),
+          scrollable: true,
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                initialValue: name,
+                onChanged: (value) => name = value,
+                decoration: const InputDecoration(labelText: 'اسم السيرفر'),
+              ),
+              if (rawMode)
+                TextFormField(
+                  key: const ValueKey('raw-vpn-link'),
+                  initialValue: payload,
+                  onChanged: (value) => payload = value,
+                  minLines: 4,
+                  maxLines: 8,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  enableIMEPersonalizedLearning: false,
+                  textDirection: TextDirection.ltr,
+                  decoration: const InputDecoration(
+                    labelText: 'رابط الاتصال',
+                    helperText: 'الرابط ممكن يحتوي بيانات دخول. لا تشاركه.',
+                  ),
+                )
+              else ...[
+                const Text('العنوان والمنفذ فقط يتغيّران. بقية الرابط تبقى نفسها.'),
+                TextFormField(
+                  key: const ValueKey('vpn-endpoint-host'),
+                  initialValue: host,
+                  onChanged: (value) => host = value,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  textDirection: TextDirection.ltr,
+                  decoration: const InputDecoration(labelText: 'عنوان السيرفر'),
+                ),
+                TextFormField(
+                  key: const ValueKey('vpn-endpoint-port'),
+                  initialValue: port,
+                  onChanged: (value) => port = value,
+                  keyboardType: TextInputType.number,
+                  textDirection: TextDirection.ltr,
+                  decoration: const InputDecoration(labelText: 'المنفذ'),
+                ),
+                TextButton(
+                  onPressed: () {
+                    try {
+                      final draft = endpoint!.replaceEndpoint(host, port);
+                      setDialogState(() {
+                        payload = draft;
+                        rawMode = true;
+                        error = null;
+                      });
+                    } on FormatException catch (input) {
+                      setDialogState(() => error = input.message);
+                    }
+                  },
+                  child: const Text('تعديل الرابط الكامل'),
+                ),
+              ],
+              if (error != null) Text(error!),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () {
+                try {
+                  final candidate = rawMode
+                      ? payload.trim()
+                      : endpoint!.replaceEndpoint(host, port);
+                  _validateShareLinkInput(candidate);
+                  Navigator.pop(dialogContext, candidate);
+                } on FormatException catch (input) {
+                  setDialogState(() => error = input.message);
+                }
+              },
+              child: const Text('حفظ'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('إلغاء')),
-          FilledButton(onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('حفظ')),
-        ],
       ),
     );
-    if (confirmed != true || !mounted) return;
+    if (updated == null || !mounted || tunnelBusy ||
+        (activeProfileId == id && tunnelStatus == VpnEngineStatus.connected)) return;
+    setState(() => tunnelBusy = true);
     try {
-      _validateShareLinkInput(payload.trim());
+      await _profilesLoadFuture;
       final profiles = await _profileStore.readAll();
       final index = profiles.indexWhere((p) => p['id']?.toString() == id);
-      if (index < 0) return;
-      profiles[index] = {...profiles[index],
+      if (index < 0 ||
+          _profilePayload(profiles[index]) != originalPayload ||
+          (profiles[index]['name']?.toString() ?? '') != originalName) {
+        if (mounted) _showMessage('تغيّر الملف أثناء التعديل. افتحه من جديد.');
+        return;
+      }
+      profiles[index] = {
+        ...profiles[index],
         'name': name.trim().isEmpty ? 'سيرفر جديد' : name.trim(),
-        'payload': payload.trim(),
+        'payload': updated,
       };
       await _profileStore.writeAll(profiles);
-      if (mounted) setState(() => savedProfiles = profiles);
+      if (mounted) {
+        setState(() => savedProfiles = profiles);
+        _showMessage('تم حفظ التعديل. ما اتصل التطبيق بالخادم.');
+      }
     } catch (_) {
       if (mounted) _showMessage('تعذر تعديل السيرفر. تحقق من الرابط.');
+    } finally {
+      if (mounted) setState(() => tunnelBusy = false);
     }
   }
 
