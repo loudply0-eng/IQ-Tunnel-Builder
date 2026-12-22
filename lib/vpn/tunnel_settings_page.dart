@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'tunnel_preferences.dart';
 import 'radio_observation_page.dart';
 import 'phone_sharing_page.dart';
+import 'network_diagnostics_page.dart';
 
 class TunnelSettingsPage extends StatefulWidget {
   const TunnelSettingsPage({super.key});
@@ -128,6 +129,14 @@ class _TunnelSettingsPageState extends State<TunnelSettingsPage> {
               subtitle: const Text('قراءة يدوية، بدون قفل التردد'),
               onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
                 builder: (_) => const RadioObservationPage(),
+              )),
+            ),
+            ListTile(
+              leading: const Icon(Icons.network_check),
+              title: const Text('تشخيص الشبكة والمشاركة'),
+              subtitle: const Text('حالة المسارات وDNS وMTU؛ لا تثبت تمرير VPN للأجهزة الأخرى'),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => const NetworkDiagnosticsPage(),
               )),
             ),
             ListTile(

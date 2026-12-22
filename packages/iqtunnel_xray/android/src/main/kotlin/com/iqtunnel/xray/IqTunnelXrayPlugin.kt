@@ -110,6 +110,7 @@ class IqTunnelXrayPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                     result.success(response.optJSONObject("data")?.optString("version") ?: "")
                 }
                 "getTrafficStats" -> result.success(LibXray.getTrafficStats())
+                "getNetworkDiagnostics" -> result.success(NetworkDiagnostics.snapshot(appContext))
                 else -> result.notImplemented()
             }
         } catch (error: Throwable) {
