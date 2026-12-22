@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail a release build if R8 removes the gomobile Seq.getRef JNI helper."""
+"""Fail release builds if R8 removes JNI helpers or the WorkManager constructor."""
 
 from __future__ import annotations
 
@@ -142,11 +142,93 @@ def verify_apk(apk_path: Path) -> None:
     raise SystemExit("R8 JNI verification failed: class go.Seq is absent from the APK")
 
 
+
+def dex_has_work_database_constructor(data: bytes) -> bool:
+    """Check a defined, executable WorkDatabase_Impl.<init>()V, not just a reference."""
+    if len(data) < 112 or not data.startswith(b"dex\n"):
+        raise ValueError("Invalid DEX header")
+    string_count, string_offset = read_u32(data, 56), read_u32(data, 60)
+    type_count, type_offset = read_u32(data, 64), read_u32(data, 68)
+    proto_count, proto_offset = read_u32(data, 72), read_u32(data, 76)
+    method_count, method_offset = read_u32(data, 88), read_u32(data, 92)
+    class_count, class_offset = read_u32(data, 96), read_u32(data, 100)
+    for count, offset, width in (
+        (string_count, string_offset, 4), (type_count, type_offset, 4),
+        (proto_count, proto_offset, 12), (method_count, method_offset, 8),
+        (class_count, class_offset, 32),
+    ):
+        if offset + count * width > len(data):
+            raise ValueError("DEX table out of bounds")
+
+    def string(index: int) -> str:
+        if index >= string_count:
+            raise ValueError("Invalid DEX string index")
+        offset = read_u32(data, string_offset + index * 4)
+        _, cursor = read_uleb128(data, offset)
+        end = data.find(b"\x00", cursor)
+        if end < 0:
+            raise ValueError("Unterminated DEX string")
+        return data[cursor:end].decode("utf-8", errors="replace")
+
+    def descriptor(index: int) -> str:
+        if index >= type_count:
+            raise ValueError("Invalid DEX type index")
+        return string(read_u32(data, type_offset + index * 4))
+
+    target = "Landroidx/work/impl/WorkDatabase_Impl;"
+    for i in range(class_count):
+        definition = class_offset + i * 32
+        owner = read_u32(data, definition)
+        if descriptor(owner) != target:
+            continue
+        cursor = read_u32(data, definition + 24)
+        if cursor == 0:
+            return False
+        static_count, cursor = read_uleb128(data, cursor)
+        instance_count, cursor = read_uleb128(data, cursor)
+        direct_count, cursor = read_uleb128(data, cursor)
+        _, cursor = read_uleb128(data, cursor)
+        for _ in range(static_count + instance_count):
+            _, cursor = read_uleb128(data, cursor)
+            _, cursor = read_uleb128(data, cursor)
+        method_index = 0
+        for _ in range(direct_count):
+            delta, cursor = read_uleb128(data, cursor)
+            flags, cursor = read_uleb128(data, cursor)
+            code, cursor = read_uleb128(data, cursor)
+            method_index += delta
+            if method_index >= method_count:
+                raise ValueError("Invalid DEX method index")
+            cls, proto, name = struct.unpack_from("<HHI", data, method_offset + 8 * method_index)
+            if cls != owner or string(name) != "<init>":
+                continue
+            if proto >= proto_count:
+                raise ValueError("Invalid DEX prototype index")
+            _, ret, params = struct.unpack_from("<III", data, proto_offset + 12 * proto)
+            no_args = params == 0 or read_u32(data, params) == 0
+            if (no_args and descriptor(ret) == "V" and flags & 0x10000
+                    and not flags & 0x0008 and 0 < code <= len(data) - 16):
+                return True
+        return False
+    return False
+
+
+def verify_work_database(apk_path: Path) -> None:
+    with zipfile.ZipFile(apk_path) as apk:
+        for entry in apk.namelist():
+            if re.fullmatch(r"classes(?:[0-9]+)?\.dex", entry):
+                if dex_has_work_database_constructor(apk.read(entry)):
+                    print(f"Verified WorkDatabase_Impl.<init>()V survives R8 in {entry}")
+                    return
+    raise SystemExit("R8 startup verification failed: WorkDatabase_Impl.<init>()V is absent")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("apk", type=Path, help="Release APK to inspect")
     args = parser.parse_args()
     verify_apk(args.apk)
+    verify_work_database(args.apk)
 
 
 if __name__ == "__main__":
