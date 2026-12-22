@@ -4,6 +4,9 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -12,6 +15,9 @@ import org.json.JSONObject
 import libXray.DialerController
 import libXray.LibXray
 import java.io.IOException
+import java.net.Proxy
+import java.net.URL
+import javax.net.ssl.HttpsURLConnection
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -27,6 +33,9 @@ class IqTunnelVpnService : VpnService() {
     private var nativeStarted = false
     private var nativeStartAttempted = false
     private var dnsConfigured = false
+    private class ProbeSession(val previousNetwork: Network?, val generation: Long)
+    @Volatile private var probeSession: ProbeSession? = null
+    private val probeGeneration = java.util.concurrent.atomic.AtomicLong(0)
 
     override fun onCreate() {
         super.onCreate()
@@ -41,16 +50,24 @@ class IqTunnelVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> {
+                val generation = probeGeneration.incrementAndGet()
+                probeSession = null
                 startForeground(NOTIFICATION_ID, buildNotification("Starting secure tunnel"))
                 val xrayJson = intent.getStringExtra(EXTRA_XRAY_JSON)
                 if (xrayJson.isNullOrBlank()) {
                     failStart("Xray configuration is empty.")
                 } else {
-                    executor.execute { startTunnel(xrayJson) }
+                    executor.execute { startTunnel(xrayJson, generation) }
                 }
             }
-            ACTION_STOP -> executor.execute { stopTunnel() }
+            ACTION_STOP -> {
+                probeGeneration.incrementAndGet()
+                probeSession = null
+                executor.execute { stopTunnel() }
+            }
             else -> {
+                probeGeneration.incrementAndGet()
+                probeSession = null
                 stopForeground(true)
                 stopSelf(startId)
             }
@@ -58,7 +75,7 @@ class IqTunnelVpnService : VpnService() {
         return START_NOT_STICKY
     }
 
-    private fun startTunnel(xrayJson: String) {
+    private fun startTunnel(xrayJson: String, generation: Long) {
         try {
             if (nativeStarted || vpnInterface != null) stopTunnelInternal()
 
@@ -128,6 +145,9 @@ class IqTunnelVpnService : VpnService() {
                 }
             }
 
+            val previousNetwork = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && routeApp) {
+                getSystemService(ConnectivityManager::class.java)?.activeNetwork
+            } else null
             val established = builder.establish()
                 ?: throw IOException("Android did not establish the VPN interface.")
             vpnInterface = established
@@ -150,6 +170,10 @@ class IqTunnelVpnService : VpnService() {
             }
 
             nativeStarted = true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && routeApp &&
+                probeGeneration.get() == generation) {
+                probeSession = ProbeSession(previousNetwork, generation)
+            }
             publishState("connected")
             mainHandler.post {
                 connectionCallback?.onConnected()
@@ -175,6 +199,7 @@ class IqTunnelVpnService : VpnService() {
     }
 
     private fun stopTunnelInternal() {
+        probeSession = null
         if (nativeStarted || nativeStartAttempted) {
             try {
                 val request = """{"apiVersion":3,"method":"stopXray","payload":{}}"""
@@ -204,6 +229,48 @@ class IqTunnelVpnService : VpnService() {
             // Descriptor may already be closed by Android.
         }
         vpnInterface = null
+    }
+
+    /**
+     * App reachability over the OS-bound VPN network only. No unbound fallback.
+     */
+    private fun probeOwnedVpn(expected: ProbeSession, deadlineMs: Long): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return "unavailable"
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return "unavailable"
+        val network = cm.activeNetwork ?: return "unavailable"
+        if (network == expected.previousNetwork) return "unavailable"
+
+        fun isCurrent(): Boolean {
+            if (android.os.SystemClock.elapsedRealtime() >= deadlineMs ||
+                activeService !== this || probeSession !== expected ||
+                probeGeneration.get() != expected.generation ||
+                cm.activeNetwork != network) return false
+            val capabilities = cm.getNetworkCapabilities(network) ?: return false
+            return capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                capabilities.ownerUid == android.os.Process.myUid()
+        }
+
+        if (!isCurrent()) return "unavailable"
+        var connection: HttpsURLConnection? = null
+        return try {
+            val bound = network.openConnection(
+                URL("https://connectivitycheck.gstatic.com/generate_204"),
+                Proxy.NO_PROXY,
+            ) as? HttpsURLConnection ?: return "unavailable"
+            connection = bound
+            bound.connectTimeout = 5000
+            bound.readTimeout = 5000
+            bound.instanceFollowRedirects = false
+            bound.useCaches = false
+            bound.requestMethod = "GET"
+            if (!isCurrent()) return "unavailable"
+            val code = bound.responseCode
+            if (!isCurrent()) "unavailable" else if (code == 204) "ok" else "failed"
+        } catch (_: Exception) {
+            "unavailable"
+        } finally {
+            connection?.disconnect()
+        }
     }
 
     private fun failStart(safeMessage: String) {
@@ -263,11 +330,15 @@ class IqTunnelVpnService : VpnService() {
     }
 
     override fun onRevoke() {
+        probeGeneration.incrementAndGet()
+        probeSession = null
         executor.execute { stopTunnel() }
         super.onRevoke()
     }
 
     override fun onDestroy() {
+        probeGeneration.incrementAndGet()
+        probeSession = null
         executor.execute {
             stopTunnelInternal()
             if (activeService === this) activeService = null
@@ -301,6 +372,44 @@ class IqTunnelVpnService : VpnService() {
 
         @Volatile
         private var activeService: IqTunnelVpnService? = null
+
+        private val probeExecutor = Executors.newSingleThreadExecutor()
+        private val probeBusy = AtomicBoolean(false)
+
+        fun probeActiveVpn(reply: (String) -> Unit) {
+            val service = activeService
+            val session = service?.probeSession
+            if (service == null || session == null || !probeBusy.compareAndSet(false, true)) {
+                reply("unavailable")
+                return
+            }
+            val delivered = AtomicBoolean(false)
+            fun finish(value: String) {
+                if (delivered.compareAndSet(false, true)) reply(value)
+            }
+            val deadlineMs = android.os.SystemClock.elapsedRealtime() + 12000
+            val timeout = Runnable { finish("unavailable") }
+            mainHandler.postDelayed(timeout, 12000)
+            try {
+                probeExecutor.execute {
+                    val value = try {
+                        service.probeOwnedVpn(session, deadlineMs)
+                    } catch (_: Exception) {
+                        "unavailable"
+                    } finally {
+                        probeBusy.set(false)
+                    }
+                    mainHandler.post {
+                        mainHandler.removeCallbacks(timeout)
+                        finish(if (activeService === service && service.probeSession === session && service.probeGeneration.get() == session.generation) value else "unavailable")
+                    }
+                }
+            } catch (_: java.util.concurrent.RejectedExecutionException) {
+                mainHandler.removeCallbacks(timeout)
+                probeBusy.set(false)
+                finish("unavailable")
+            }
+        }
 
         private val dialerControllerRegistered = AtomicBoolean(false)
 

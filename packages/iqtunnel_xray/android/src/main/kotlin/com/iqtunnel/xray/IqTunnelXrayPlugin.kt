@@ -87,6 +87,7 @@ class IqTunnelXrayPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                     IqTunnelVpnService.disconnectCallback = { result.success(null) }
                     appContext.startService(intent)
                 }
+                "probeActiveVpn" -> IqTunnelVpnService.probeActiveVpn { outcome -> result.success(outcome) }
                 "isRunning" -> {
                     val request = """{"apiVersion":3,"method":"getXrayState","payload":{}}"""
                     val response = org.json.JSONObject(LibXray.invoke(request))

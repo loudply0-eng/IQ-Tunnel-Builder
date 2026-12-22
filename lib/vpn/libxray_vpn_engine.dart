@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'package:flutter/services.dart';
 import 'tunnel_preferences.dart';
 import 'subscription_loader.dart';
 import 'dart:math' as math;
@@ -236,39 +236,22 @@ class LibXrayVpnEngineAdapter implements VpnEngine {
     }
   }
 
-  /// This is an app-level HTTPS reachability check, not a proof of
-  /// all-device routing or UDP connectivity. Never test via the bypassed app.
+  /// Native VPN-bound reachability; never issues an unbound Dart request.
   Future<String> checkConnectivity() async {
-    if (_status != VpnEngineStatus.connected || !await _client.isRunning()) {
-      return 'النفق غير مشغّل.';
-    }
+    if (_status != VpnEngineStatus.connected) return 'النفق غير مشغّل.';
     if (!_routeAppForSession) {
       return 'فعّل مرور التطبيق عبر النفق من إعدادات الاتصال ثم أعد الاتصال لإجراء الاختبار.';
     }
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 8)
-      ..findProxy = (_) => 'DIRECT';
-    final watch = Stopwatch()..start();
     try {
-      final result = await (() async {
-        final request = await client.getUrl(
-          Uri.parse('https://connectivitycheck.gstatic.com/generate_204'),
-        );
-        request.followRedirects = false;
-        final response = await request.close();
-        return response.statusCode;
-      })().timeout(const Duration(seconds: 12));
-      if (_status != VpnEngineStatus.connected || !await _client.isRunning()) {
-        return 'تغيّرت حالة النفق أثناء الاختبار؛ أعد المحاولة.';
+      final result = await const MethodChannel('iq_tunnel/libxray')
+          .invokeMethod<String>('probeActiveVpn');
+      if (_status != VpnEngineStatus.connected || result == 'unavailable') {
+        return 'ما قدرنا نثبت مسار الفحص داخل النفق؛ ما نستخدم الاتصال العادي.';
       }
-      if (result == 204) {
-        return 'نجح اختبار HTTPS أثناء الاتصال (${watch.elapsedMilliseconds} ms).';
-      }
-      return 'لم ينجح اختبار HTTPS (HTTP $result).';
+      if (result == 'ok') return 'نجح فحص وصول هذا التطبيق عبر نفق VPN.';
+      return 'ما نجح فحص وصول هذا التطبيق عبر النفق.';
     } catch (_) {
-      return 'تعذّر الوصول إلى عنوان الاختبار عبر HTTPS. افحص السيرفر وDNS وMTU.';
-    } finally {
-      client.close(force: true);
+      return 'فحص الوصول داخل النفق غير متاح على هذا الجهاز.';
     }
   }
 
