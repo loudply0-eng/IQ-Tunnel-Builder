@@ -18,10 +18,12 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.PluginRegistry
 import libXray.LibXray
+import com.iqtunnel.xray.radio.RadioSnapshotRequest
 
 class IqTunnelXrayPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     ActivityAware, PluginRegistry.ActivityResultListener, PluginRegistry.RequestPermissionsResultListener {
 
+    private val radioSnapshot = RadioSnapshotRequest()
     private lateinit var appContext: Context
     private lateinit var methods: MethodChannel
     private lateinit var events: EventChannel
@@ -50,6 +52,7 @@ class IqTunnelXrayPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         try {
             when (call.method) {
+                "observeServingRadioOnce" -> radioSnapshot.start(activityBinding?.activity, result)
                 "invoke" -> {
                     val request = call.arguments as? String
                         ?: throw IllegalArgumentException("A JSON request is required.")
@@ -228,6 +231,7 @@ class IqTunnelXrayPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         permissions: Array<out String>,
         grantResults: IntArray,
     ): Boolean {
+        if (radioSnapshot.onPermissionResult(requestCode, activityBinding?.activity)) return true
         if (requestCode != UPDATE_NOTIFICATIONS_PERMISSION_REQUEST) return false
         val pending = pendingUpdateNotificationsPermissionResult
         pendingUpdateNotificationsPermissionResult = null
@@ -325,12 +329,14 @@ class IqTunnelXrayPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     override fun onDetachedFromActivity() = detachActivity()
 
     private fun detachActivity() {
+        radioSnapshot.cancel()
         activityBinding?.removeActivityResultListener(this)
         activityBinding?.removeRequestPermissionsResultListener(this)
         activityBinding = null
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        radioSnapshot.cancel()
         methods.setMethodCallHandler(null)
         events.setStreamHandler(null)
         activityBinding?.removeActivityResultListener(this)

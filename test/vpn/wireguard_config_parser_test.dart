@@ -81,17 +81,59 @@ Address = 10.0.0.2/32
 [Peer]
 PublicKey = $peerKey
 Endpoint = [2001:db8::1]:51820
+AllowedIPs = 192.0.2.128/25,   2001:db8:40::/48
 
 [Peer]
 PublicKey = $privateKey
 Endpoint = 192.0.2.10:53
+AllowedIPs = 198.51.100.64/26, fd00:1234::/64
 ''');
 
       final settings = outbound['settings'] as Map<String, dynamic>;
       final peers = settings['peers'] as List<dynamic>;
       expect(peers, hasLength(2));
       expect(peers.first['endpoint'], '[2001:db8::1]:51820');
-      expect(peers.first.containsKey('allowedIPs'), isFalse);
+      expect(peers.first['allowedIPs'], ['192.0.2.128/25', '2001:db8:40::/48']);
+      expect(peers.last['allowedIPs'], ['198.51.100.64/26', 'fd00:1234::/64']);
+    });
+
+    test('rejects missing, blank and invalid AllowedIPs without defaulting', () {
+      String config(String routes) => '''
+[Interface]
+PrivateKey = $privateKey
+Address = 192.0.2.2/32, 2001:db8::2/128
+[Peer]
+PublicKey = $peerKey
+Endpoint = example.invalid:51820
+$routes
+''';
+      for (final routes in [
+        '',
+        'AllowedIPs = ',
+        'AllowedIPs = 192.0.2.0',
+        'AllowedIPs = 192.0.2.0/33',
+        'AllowedIPs = 2001:db8::/129',
+        'AllowedIPs = 192.0.2.0/24,',
+      ]) {
+        expect(
+          () => WireGuardConfigParser.parseToXrayOutbound(config(routes)),
+          throwsA(isA<FormatException>().having(
+            (error) => error.message, 'message', contains('AllowedIPs'),
+          )),
+        );
+      }
+      final firstPeer = config('AllowedIPs = 192.0.2.128/25');
+      final missingOnSecond = firstPeer + '''
+[Peer]
+PublicKey = $privateKey
+Endpoint = example.invalid:51820
+''';
+      expect(
+        () => WireGuardConfigParser.parseToXrayOutbound(missingOnSecond),
+        throwsA(isA<FormatException>().having(
+          (error) => error.message, 'message', contains('peer 2'),
+        )),
+      );
     });
 
     test('ignores platform-specific commands but does not pass them to Xray', () {
@@ -105,6 +147,7 @@ SaveConfig = true
 [Peer]
 PublicKey = $peerKey
 Endpoint = vpn.example.com:51820
+AllowedIPs = 192.0.2.0/24
 ''');
 
       final serialized = outbound.toString();

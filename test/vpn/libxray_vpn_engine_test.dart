@@ -66,6 +66,7 @@ Address = 10.0.0.2/32
 [Peer]
 PublicKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
 Endpoint = wg.example.com:51820
+AllowedIPs = 192.0.2.0/24, 2001:db8::/32
 ''';
       final wireGuardEncoded = base64Url.encode(utf8.encode(wireGuardConfig)).replaceAll('=', '');
       final wireGuardLink = 'wireguard://' + wireGuardEncoded + '#WG';

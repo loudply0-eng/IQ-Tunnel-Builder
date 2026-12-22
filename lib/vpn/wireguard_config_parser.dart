@@ -183,12 +183,15 @@ class WireGuardConfigParser {
       }
 
       final allowedIps = _splitList(peer['allowedips'], 'AllowedIPs');
+      if (allowedIps.isEmpty) {
+        // Xray defaults an omitted list to full IPv4 and IPv6 routes.
+        // Never widen the routes of an imported peer.
+        throw FormatException(peerLabel + ' must contain explicit AllowedIPs.');
+      }
       for (final cidr in allowedIps) {
         _validateCidr(cidr, 'AllowedIPs');
       }
-      if (allowedIps.isNotEmpty) {
-        xrayPeer['allowedIPs'] = allowedIps;
-      }
+      xrayPeer['allowedIPs'] = allowedIps;
 
       final keepAlive = peer['persistentkeepalive'];
       if (keepAlive != null) {

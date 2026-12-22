@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'tunnel_preferences.dart';
+import 'radio_observation_page.dart';
 
 class TunnelSettingsPage extends StatefulWidget {
   const TunnelSettingsPage({super.key});
@@ -120,6 +121,14 @@ class _TunnelSettingsPageState extends State<TunnelSettingsPage> {
               child: Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
             ),
             const SizedBox(height: 16),
+            ListTile(
+              leading: const Icon(Icons.signal_cellular_alt),
+              title: const Text('قراءة إشارة الهاتف'),
+              subtitle: const Text('قراءة يدوية، بدون قفل التردد'),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => const RadioObservationPage(),
+              )),
+            ),
             FilledButton(onPressed: saving ? null : _save, child: Text(saving ? 'جارٍ الحفظ' : 'حفظ الإعدادات')),
           ],
         ),
