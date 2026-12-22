@@ -19,6 +19,7 @@ import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.PluginRegistry
 import libXray.LibXray
 import com.iqtunnel.xray.radio.RadioSnapshotRequest
+import com.iqtunnel.xray.sharing.SharingSettingsLauncher
 
 class IqTunnelXrayPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     ActivityAware, PluginRegistry.ActivityResultListener, PluginRegistry.RequestPermissionsResultListener {
@@ -53,6 +54,7 @@ class IqTunnelXrayPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         try {
             when (call.method) {
                 "observeServingRadioOnce" -> radioSnapshot.start(activityBinding?.activity, result)
+                "openPhoneSharingSettings" -> result.success(SharingSettingsLauncher.open(activityBinding?.activity))
                 "invoke" -> {
                     val request = call.arguments as? String
                         ?: throw IllegalArgumentException("A JSON request is required.")

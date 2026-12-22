@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'tunnel_preferences.dart';
 import 'radio_observation_page.dart';
+import 'phone_sharing_page.dart';
 
 class TunnelSettingsPage extends StatefulWidget {
   const TunnelSettingsPage({super.key});
@@ -127,6 +128,14 @@ class _TunnelSettingsPageState extends State<TunnelSettingsPage> {
               subtitle: const Text('قراءة يدوية، بدون قفل التردد'),
               onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
                 builder: (_) => const RadioObservationPage(),
+              )),
+            ),
+            ListTile(
+              leading: const Icon(Icons.share),
+              title: const Text('مشاركة اتصال الهاتف'),
+              subtitle: const Text('فتح إعدادات المشاركة الأصلية في أندرويد'),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => const PhoneSharingPage(),
               )),
             ),
             FilledButton(onPressed: saving ? null : _save, child: Text(saving ? 'جارٍ الحفظ' : 'حفظ الإعدادات')),

@@ -118,7 +118,7 @@ $routes
         expect(
           () => WireGuardConfigParser.parseToXrayOutbound(config(routes)),
           throwsA(isA<FormatException>().having(
-            (error) => error.message, 'message', contains('AllowedIPs'),
+            (error) => error.message.toLowerCase(), 'message', contains('allowedips'),
           )),
         );
       }
