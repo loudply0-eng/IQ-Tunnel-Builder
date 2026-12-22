@@ -105,6 +105,18 @@ class IqTunnelXrayPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                     result.success(response.optJSONObject("data")?.optString("version") ?: "")
                 }
                 "getTrafficStats" -> result.success(LibXray.getTrafficStats())
+                "getNetworkDiagnostics" -> result.success(NetworkDiagnostics.snapshot(appContext))
+                "openTetherSettings" -> {
+                    val activity = activityBinding?.activity
+                        ?: throw IllegalStateException("Open IQ Tunnel to access Android settings.")
+                    try {
+                        activity.startActivity(Intent("android.settings.TETHER_SETTINGS"))
+                        result.success("tether")
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        activity.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS))
+                        result.success("wireless")
+                    }
+                }
                 else -> result.notImplemented()
             }
         } catch (error: Throwable) {
