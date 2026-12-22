@@ -16,6 +16,10 @@ EXPECTED_HTTP_IMPORTS = {
     "lib/main.dart",  # updater; its transport is HTTPS-only
     "lib/openwrt/openwrt_client.dart",  # explicit private-host + one-shot opt-in
 }
+REVIEWED_DIRECT_TRANSPORTS = {
+    "lib/vpn/libxray_vpn_engine.dart",  # fixed HTTPS connectivity-check endpoint
+    "lib/vpn/subscription_loader.dart",  # user-supplied HTTPS subscription only
+}
 
 
 class CleartextPolicyTests(unittest.TestCase):
@@ -40,13 +44,42 @@ class CleartextPolicyTests(unittest.TestCase):
                 r"\bWebView(?:Widget|Controller)?\s*\(",
                 r"\b(?:RawSocket|Socket|WebSocket)\.connect\s*\(",
             )
+            relative = path.relative_to(ROOT).as_posix()
             for pattern in forbidden_new_transports:
-                self.assertIsNone(
-                    re.search(pattern, source),
-                    msg=f"Unreviewed network transport in {path.relative_to(ROOT)}: {pattern}",
-                )
+                match = re.search(pattern, source)
+                if match is not None:
+                    self.assertIn(
+                        relative,
+                        REVIEWED_DIRECT_TRANSPORTS,
+                        msg=f"Unreviewed network transport in {path.relative_to(ROOT)}: {pattern}",
+                    )
 
         self.assertEqual(imports, EXPECTED_HTTP_IMPORTS)
+        direct_transports = {
+            path.relative_to(ROOT).as_posix()
+            for path in dart_files
+            if re.search(r"\\bHttpClient\\s*\\(", path.read_text(encoding="utf-8"))
+        }
+        self.assertEqual(direct_transports, REVIEWED_DIRECT_TRANSPORTS)
+
+    def test_reviewed_vpn_transports_are_https_only_and_bounded(self):
+        connectivity = (
+            ROOT / "lib" / "vpn" / "libxray_vpn_engine.dart"
+        ).read_text(encoding="utf-8")
+        self.assertIn(
+            "https://connectivitycheck.gstatic.com/generate_204",
+            connectivity,
+        )
+        self.assertNotRegex(connectivity, r"Uri\\.parse\\('http://")
+
+        subscription = (
+            ROOT / "lib" / "vpn" / "subscription_loader.dart"
+        ).read_text(encoding="utf-8")
+        self.assertIn("uri.scheme.toLowerCase() == 'https'", subscription)
+        self.assertIn("uri.userInfo.isEmpty", subscription)
+        self.assertIn("static const maxBytes = 2 * 1024 * 1024", subscription)
+        self.assertIn("redirects <= 3", subscription)
+        self.assertIn("Duration(seconds: 25)", subscription)
 
     def test_update_client_rejects_http_and_downgrade_redirects(self):
         source = (ROOT / "lib" / "main.dart").read_text(encoding="utf-8")
