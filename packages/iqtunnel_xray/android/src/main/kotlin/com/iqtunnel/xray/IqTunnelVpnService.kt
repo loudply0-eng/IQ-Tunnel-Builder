@@ -62,15 +62,30 @@ class IqTunnelVpnService : VpnService() {
         try {
             if (nativeStarted || vpnInterface != null) stopTunnelInternal()
 
-            val dnsServers = listOf("1.1.1.1", "8.8.8.8")
             val config = JSONObject(xrayJson)
+            // App-only metadata is removed before passing JSON to libXray.
+            val appOptions = config.optJSONObject("iqtunnelAndroid")
+            config.remove("iqtunnelAndroid")
+            val mtu = appOptions?.optInt("mtu", VPN_MTU) ?: VPN_MTU
+            require(mtu in setOf(1280, 1400, 1500))
+            val requestedDns = appOptions?.optJSONArray("dns")
+            val dnsServers = if (requestedDns == null) {
+                listOf("1.1.1.1", "8.8.8.8")
+            } else {
+                (0 until requestedDns.length()).map { requestedDns.getString(it) }
+            }
+            require(dnsServers.isNotEmpty() && dnsServers.size <= 2 &&
+                dnsServers.all { it in setOf("1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4", "9.9.9.9", "149.112.112.112") })
+            config.put("dns", JSONObject().put("servers", JSONArray(dnsServers)))
+            val routeApp = appOptions?.optBoolean("routeApp", false) ?: false
+            val excluded = appOptions?.optJSONArray("excludedPackages")
 
             val tunSettings = JSONObject()
                 .put("name", "iqt0")
                 .put("desc", "IQ Tunnel")
-                .put("mtu", VPN_MTU)
+                .put("mtu", mtu)
                 .put("gateway", JSONArray().put(IPV4_GATEWAY).put(IPV6_GATEWAY))
-                .put("dns", JSONArray().put(dnsServers[0]).put(dnsServers[1]))
+                .put("dns", JSONArray(dnsServers))
 
             val tunInbound = JSONObject()
                 .put("tag", "iqt-tun")
@@ -90,17 +105,27 @@ class IqTunnelVpnService : VpnService() {
 
             val builder = Builder()
                 .setSession("IQ Tunnel")
-                .setMtu(VPN_MTU)
+                .setMtu(mtu)
                 .addAddress(IPV4_ADDRESS, 30)
                 .addAddress(IPV6_ADDRESS, 126)
                 .addRoute("0.0.0.0", 0)
                 .addRoute("::", 0)
 
             dnsServers.forEach { builder.addDnsServer(it) }
-            try {
-                builder.addDisallowedApplication(packageName)
-            } catch (_: Exception) {
-                // Socket protection below remains mandatory even if exclusion is unavailable.
+            val excludedPackages = linkedSetOf<String>()
+            if (!routeApp) excludedPackages.add(packageName)
+            if (excluded != null) {
+                for (index in 0 until excluded.length()) {
+                    val name = excluded.getString(index)
+                    if (name != packageName || !routeApp) excludedPackages.add(name)
+                }
+            }
+            excludedPackages.forEach { name ->
+                try {
+                    builder.addDisallowedApplication(name)
+                } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
+                    // Ignore a previously selected application that has been uninstalled.
+                }
             }
 
             val established = builder.establish()
@@ -256,7 +281,7 @@ class IqTunnelVpnService : VpnService() {
         const val ACTION_STOP = "com.iqtunnel.xray.STOP"
         const val EXTRA_XRAY_JSON = "xray_json"
 
-        private const val VPN_MTU = 1500
+        private const val VPN_MTU = 1400
         private const val NOTIFICATION_ID = 49172
         private const val CHANNEL_ID = "iq_tunnel_vpn"
 
