@@ -34,6 +34,9 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
 
 dependencies {
     implementation(files("libs/libXray.jar"))
+    // Official Shizuku API and protected binder provider.
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
     // Periodic, deferrable signed update checks while the app is not open.
     implementation("androidx.work:work-runtime:2.10.5")
 }
