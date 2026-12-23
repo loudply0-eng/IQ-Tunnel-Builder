@@ -43,6 +43,9 @@ class _NetworkDiagnosticsPageState extends State<NetworkDiagnosticsPage>
     with WidgetsBindingObserver {
   NetworkDiagnostics? snapshot;
   bool loading = false;
+  bool probingRoot = false;
+  Map<Object?, Object?>? rootObservation;
+  DateTime? rootObservedAt;
   String? error;
 
   @override
@@ -93,12 +96,45 @@ class _NetworkDiagnosticsPageState extends State<NetworkDiagnosticsPage>
     }
   }
 
+  Future<void> _probeRoot() async {
+    if (probingRoot) return;
+    setState(() {
+      probingRoot = true;
+      rootObservation = null;
+      rootObservedAt = null;
+    });
+    try {
+      final result = await NetworkDiagnostics.channel
+          .invokeMapMethod<Object?, Object?>('probeRootSharing');
+      if (mounted) setState(() {
+        rootObservation = result ?? {'status': 'unavailable'};
+        rootObservedAt = DateTime.now();
+      });
+    } catch (_) {
+      if (mounted) setState(() {
+        rootObservation = {'status': 'unavailable'};
+        rootObservedAt = DateTime.now();
+      });
+    } finally {
+      if (mounted) setState(() => probingRoot = false);
+    }
+  }
+
+  String _rootStatus(Object? status) => switch (status) {
+    'granted' => 'تم الحصول على Root للفحص',
+    'not_granted' => 'لم يتم الحصول على Root',
+    'timeout' => 'انتهت مهلة طلب Root',
+    'unsupported' => 'يتطلب Android 8 أو أحدث',
+    _ => 'تعذر التحقق من Root',
+  };
+
   String _flag(Object? value) =>
       value == true ? 'نعم' : value == false ? 'لا' : 'غير متاح';
 
   @override
   Widget build(BuildContext context) {
     final current = snapshot;
+    final root = rootObservation;
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
@@ -129,6 +165,32 @@ class _NetworkDiagnosticsPageState extends State<NetworkDiagnosticsPage>
               'خيارات Wi-Fi وUSB والبلوتوث والإيثرنت تختلف حسب الجهاز. '
               'هذا الزر يفتح إعدادات النظام فقط ولا يغير مسارات الشبكة.',
             ),
+            const Divider(),
+            const Text(
+              'فحص Root اختياري: قد يطلب مدير Root إذنك. '
+              'لا يغير إعدادات التوجيه أو الجدار الناري.',
+            ),
+            OutlinedButton.icon(
+              onPressed: probingRoot ? null : _probeRoot,
+              icon: const Icon(Icons.admin_panel_settings),
+              label: Text(probingRoot ? 'جارٍ الفحص' : 'فحص صلاحية Root'),
+            ),
+            if (root != null) ...[
+              ListTile(
+                title: Text(_rootStatus(root['status'])),
+                subtitle: Text('وقت الفحص: ${rootObservedAt?.toLocal() ?? ''}'),
+              ),
+              if (root['status'] == 'granted')
+                Text([
+                  'قراءة قواعد IPv4: ${_flag(root['ipv4PolicyReadable'])}',
+                  'قراءة قواعد IPv6: ${_flag(root['ipv6PolicyReadable'])}',
+                  'أداة iptables: ${_flag(root['iptablesExecutable'])}',
+                  'أداة ip6tables: ${_flag(root['ip6tablesExecutable'])}',
+                  'تمرير IPv4 في النظام: ${_flag(root['ipv4Forwarding'])}',
+                  'تمرير IPv6 في النظام: ${_flag(root['ipv6Forwarding'])}',
+                  'لا يثبت هذا الفحص مرور أجهزة المشاركة عبر VPN.',
+                ].join('\n')),
+            ],
             if (loading) const LinearProgressIndicator(),
             if (error != null) Text(error!),
             if (current != null) ...[
