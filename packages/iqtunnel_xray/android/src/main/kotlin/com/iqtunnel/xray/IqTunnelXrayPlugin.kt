@@ -107,6 +107,7 @@ class IqTunnelXrayPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                 }
                 "getTrafficStats" -> result.success(LibXray.getTrafficStats())
                 "getNetworkDiagnostics" -> result.success(NetworkDiagnostics.snapshot(appContext))
+                "probeShizukuCapability" -> result.success(ShizukuCapabilityProbe.snapshot())
                 "probeRootSharing" -> {
                     if (rootProbeRunning) {
                         result.error("IQT_ROOT_PROBE_BUSY", "A root probe is already running.", null)
