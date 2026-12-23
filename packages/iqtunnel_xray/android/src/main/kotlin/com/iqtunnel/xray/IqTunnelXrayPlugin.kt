@@ -26,6 +26,7 @@ class IqTunnelXrayPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     private lateinit var methods: MethodChannel
     private lateinit var events: EventChannel
     private var activityBinding: ActivityPluginBinding? = null
+    private var rootProbeRunning = false
     private var pendingConnectResult: MethodChannel.Result? = null
     private var pendingXrayJson: String? = null
     private var pendingInstallerPermissionResult: MethodChannel.Result? = null
@@ -106,6 +107,24 @@ class IqTunnelXrayPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                 }
                 "getTrafficStats" -> result.success(LibXray.getTrafficStats())
                 "getNetworkDiagnostics" -> result.success(NetworkDiagnostics.snapshot(appContext))
+                "probeRootSharing" -> {
+                    if (rootProbeRunning) {
+                        result.error("IQT_ROOT_PROBE_BUSY", "A root probe is already running.", null)
+                    } else {
+                        rootProbeRunning = true
+                        Thread {
+                            val observation = try {
+                                RootSharingProbe.run()
+                            } catch (_: Exception) {
+                                mapOf("status" to "unavailable")
+                            }
+                            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                rootProbeRunning = false
+                                result.success(observation)
+                            }
+                        }.start()
+                    }
+                }
                 "openTetherSettings" -> {
                     val activity = activityBinding?.activity
                         ?: throw IllegalStateException("Open IQ Tunnel to access Android settings.")
