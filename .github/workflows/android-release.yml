@@ -45,6 +45,10 @@ jobs:
           SOURCE_DEPLOY_KEY: ${{ secrets.IQT_PROD_SOURCE_DEPLOY_KEY }}
         run: |
           set -euo pipefail
+          if [[ "${{ github.event_name }}" == "schedule" && ! "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Scheduled releases require a fixed 40-character approved commit SHA."
+            exit 1
+          fi
           if [[ "$SOURCE_REF" != "main" && ! "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]; then
             echo "source_ref must be main or a full 40-character commit SHA."
             exit 1
@@ -352,6 +356,34 @@ jobs:
           flutter analyze --no-fatal-infos
           flutter test
 
+      - name: Skip already published approved source
+        if: ${{ github.event_name == 'schedule' }}
+        env:
+          APPROVED_SHA: ${{ vars.IQT_APPROVED_SOURCE_SHA }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re, urllib.request
+          sha = os.environ["APPROVED_SHA"]
+          if not re.fullmatch(r"[0-9a-f]{40}", sha):
+              raise SystemExit("Scheduled publication requires a fixed SHA.")
+          req = urllib.request.Request(
+              "https://mahmoudaljuorany.store/updates/iq-tunnel/manifest.json",
+              headers={"Cache-Control": "no-cache, no-store"})
+          try:
+              with urllib.request.urlopen(req, timeout=20) as response:
+                  if not response.geturl().startswith("https://"):
+                      raise SystemExit("Insecure manifest redirect.")
+                  current = json.loads(response.read(65537))
+          except urllib.error.HTTPError as error:
+              if error.code == 404:
+                  current = {}
+              else:
+                  raise
+          if "source:" + sha in str(current.get("notes", "")):
+              raise SystemExit("Approved source already published; no duplicate release.")
+          PY
+
       - name: Prepare monotonic release version
         id: release_meta
         env:
@@ -604,6 +636,7 @@ jobs:
           UPDATE_PRIVATE_KEY_BASE64: ${{ secrets.IQT_PROD_UPDATE_PRIVATE_KEY_BASE64 }}
           VERSION: ${{ steps.release_meta.outputs.version }}
           BUILD_NUMBER: ${{ steps.release_meta.outputs.build_number }}
+          APPROVED_SOURCE_SHA: ${{ github.event_name == 'schedule' && vars.IQT_APPROVED_SOURCE_SHA || github.sha }}
         shell: bash
         run: |
           set -euo pipefail
@@ -716,7 +749,7 @@ jobs:
               "build_number": int(os.environ["BUILD_NUMBER"]),
               "download_url": "https://mahmoudaljuorany.store/updates/iq-tunnel/iq-tunnel-" + os.environ["VERSION"] + "-" + os.environ["BUILD_NUMBER"] + ".apk",
               "sha256": digest,
-              "notes": "تحديثات وتحسينات وإصلاحات لهذا الإصدار."
+              "notes": "تحديثات وتحسينات وإصلاحات لهذا الإصدار. source:" + os.environ["APPROVED_SOURCE_SHA"]
           }
           payload = json.dumps(manifest, ensure_ascii=False, separators=(",", ":")).encode()
           open("/tmp/iq-update-payload.json", "wb").write(payload)
