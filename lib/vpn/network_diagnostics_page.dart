@@ -44,6 +44,8 @@ class _NetworkDiagnosticsPageState extends State<NetworkDiagnosticsPage>
   NetworkDiagnostics? snapshot;
   bool loading = false;
   bool probingRoot = false;
+  bool probingShizuku = false;
+  Map<Object?, Object?>? shizukuObservation;
   Map<Object?, Object?>? rootObservation;
   DateTime? rootObservedAt;
   String? error;
@@ -120,6 +122,33 @@ class _NetworkDiagnosticsPageState extends State<NetworkDiagnosticsPage>
     }
   }
 
+  Future<void> _probeShizuku() async {
+    if (probingShizuku) return;
+    setState(() {
+      probingShizuku = true;
+      shizukuObservation = null;
+    });
+    try {
+      final result = await NetworkDiagnostics.channel
+          .invokeMapMethod<Object?, Object?>('probeShizukuCapability');
+      if (mounted) setState(() =>
+          shizukuObservation = result ?? {'status': 'unavailable'});
+    } catch (_) {
+      if (mounted) setState(() =>
+          shizukuObservation = {'status': 'unavailable'});
+    } finally {
+      if (mounted) setState(() => probingShizuku = false);
+    }
+  }
+
+  String _shizukuStatus(Object? status) => switch (status) {
+    'granted' => 'Shizuku متاح للفحص',
+    'not_running' => 'Shizuku غير مشغّل',
+    'permission_required' => 'صلاحية Shizuku غير ممنوحة',
+    'unsupported' => 'إصدار Shizuku غير مدعوم',
+    _ => 'تعذر فحص Shizuku',
+  };
+
   String _rootStatus(Object? status) => switch (status) {
     'granted' => 'تم الحصول على Root للفحص',
     'not_granted' => 'لم يتم الحصول على Root',
@@ -190,6 +219,25 @@ class _NetworkDiagnosticsPageState extends State<NetworkDiagnosticsPage>
                   'تمرير IPv6 في النظام: ${_flag(root['ipv6Forwarding'])}',
                   'لا يثبت هذا الفحص مرور أجهزة المشاركة عبر VPN.',
                 ].join('\n')),
+            ],
+            const Divider(),
+            const Text(
+              'فحص Shizuku يقرأ حالة الخدمة والصلاحية فقط. '
+              'لا يطلب الصلاحية ولا يفعّل مشاركة VPN.',
+            ),
+            OutlinedButton.icon(
+              onPressed: probingShizuku ? null : _probeShizuku,
+              icon: const Icon(Icons.security),
+              label: Text(probingShizuku ? 'جارٍ الفحص' : 'فحص Shizuku'),
+            ),
+            if (shizukuObservation != null) ...[
+              ListTile(
+                title: Text(_shizukuStatus(shizukuObservation!['status'])),
+                subtitle: Text(
+                  'الهوية: ${shizukuObservation!['identity'] ?? 'غير متاحة'}',
+                ),
+              ),
+              const Text('لا يثبت هذا الفحص إمكانية مشاركة VPN.'),
             ],
             if (loading) const LinearProgressIndicator(),
             if (error != null) Text(error!),
