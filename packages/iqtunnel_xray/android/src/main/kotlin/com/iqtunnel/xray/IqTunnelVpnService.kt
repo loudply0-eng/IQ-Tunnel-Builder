@@ -148,6 +148,9 @@ class IqTunnelVpnService : VpnService() {
             val previousNetwork = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && routeApp) {
                 getSystemService(ConnectivityManager::class.java)?.activeNetwork
             } else null
+            // Reset per-session counters before native outbound dials begin.
+            protectedSocketAttempts.set(0)
+            protectedSocketFailures.set(0)
             val established = builder.establish()
                 ?: throw IOException("Android did not establish the VPN interface.")
             vpnInterface = established
@@ -413,11 +416,22 @@ class IqTunnelVpnService : VpnService() {
         }
 
         private val dialerControllerRegistered = AtomicBoolean(false)
+        private val protectedSocketAttempts = java.util.concurrent.atomic.AtomicLong(0)
+        private val protectedSocketFailures = java.util.concurrent.atomic.AtomicLong(0)
+
+        // Only aggregate counts are exposed: no socket addresses, profiles or secrets.
+        fun socketProtectionDiagnostics(): Map<String, Long> = mapOf(
+            "attempts" to protectedSocketAttempts.get(),
+            "failures" to protectedSocketFailures.get(),
+        )
 
         private val processDialerController = object : DialerController {
             override fun protectFd(fd: Long): Boolean {
                 if (fd < 0 || fd > Int.MAX_VALUE) return false
-                return activeService?.protect(fd.toInt()) ?: false
+                protectedSocketAttempts.incrementAndGet()
+                val protected = activeService?.protect(fd.toInt()) ?: false
+                if (!protected) protectedSocketFailures.incrementAndGet()
+                return protected
             }
         }
 
