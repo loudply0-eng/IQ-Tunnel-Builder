@@ -109,7 +109,13 @@ class ReleaseWorkflowSecurityTests(unittest.TestCase):
 
     def test_production_publish_workflow_is_manual_and_environment_gated(self):
         workflow = self.read_workflow("android-release.yml")
-        self.assert_manual_main_environment(workflow, release=True)
+        self.assertIn("workflow_dispatch:", workflow)
+        self.assertIn("schedule:", workflow)
+        self.assertIn("name: iq-tunnel-production", workflow)
+        self.assertIn("inputs.confirm_release == true", workflow)
+        self.assertIn("github.ref == 'refs/heads/main'", workflow)
+        self.assertIn("Scheduled releases require a fixed 40-character approved commit SHA.", workflow)
+        self.assertIn("Skip already published approved source", workflow)
         self.assert_read_only_permissions_and_pinned_actions(workflow)
         self.assert_environment_secrets_only(workflow, RELEASE_SECRET_NAMES)
         self.assertIn("cancel-in-progress: false", workflow)
