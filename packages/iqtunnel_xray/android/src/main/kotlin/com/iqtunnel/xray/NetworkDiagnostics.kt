@@ -52,6 +52,7 @@ internal object NetworkDiagnostics {
             "networks" to networks,
             "interfaces" to interfaces,
             "vpnObserved" to networks.any { (it["transports"] as? List<*>)?.contains("VPN") == true },
+            "socketProtection" to IqTunnelVpnService.socketProtectionDiagnostics(),
             // VPN presence, OS validation and interface names never prove tethered traffic uses it.
             "sharingVerified" to false,
         )
