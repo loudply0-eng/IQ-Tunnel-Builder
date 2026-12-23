@@ -26,6 +26,7 @@ class IqTunnelXrayPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     private lateinit var methods: MethodChannel
     private lateinit var events: EventChannel
     private var activityBinding: ActivityPluginBinding? = null
+    private var rootProbeRunning = false
     private var pendingConnectResult: MethodChannel.Result? = null
     private var pendingXrayJson: String? = null
     private var pendingInstallerPermissionResult: MethodChannel.Result? = null
@@ -87,6 +88,7 @@ class IqTunnelXrayPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                     IqTunnelVpnService.disconnectCallback = { result.success(null) }
                     appContext.startService(intent)
                 }
+                "probeActiveVpn" -> IqTunnelVpnService.probeActiveVpn { outcome -> result.success(outcome) }
                 "isRunning" -> {
                     val request = """{"apiVersion":3,"method":"getXrayState","payload":{}}"""
                     val response = org.json.JSONObject(LibXray.invoke(request))
@@ -104,6 +106,37 @@ class IqTunnelXrayPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                     result.success(response.optJSONObject("data")?.optString("version") ?: "")
                 }
                 "getTrafficStats" -> result.success(LibXray.getTrafficStats())
+                "getNetworkDiagnostics" -> result.success(NetworkDiagnostics.snapshot(appContext))
+                "probeShizukuCapability" -> result.success(ShizukuCapabilityProbe.snapshot())
+                "probeRootSharing" -> {
+                    if (rootProbeRunning) {
+                        result.error("IQT_ROOT_PROBE_BUSY", "A root probe is already running.", null)
+                    } else {
+                        rootProbeRunning = true
+                        Thread {
+                            val observation = try {
+                                RootSharingProbe.run()
+                            } catch (_: Exception) {
+                                mapOf("status" to "unavailable")
+                            }
+                            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                rootProbeRunning = false
+                                result.success(observation)
+                            }
+                        }.start()
+                    }
+                }
+                "openTetherSettings" -> {
+                    val activity = activityBinding?.activity
+                        ?: throw IllegalStateException("Open IQ Tunnel to access Android settings.")
+                    try {
+                        activity.startActivity(Intent("android.settings.TETHER_SETTINGS"))
+                        result.success("tether")
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        activity.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS))
+                        result.success("wireless")
+                    }
+                }
                 else -> result.notImplemented()
             }
         } catch (error: Throwable) {

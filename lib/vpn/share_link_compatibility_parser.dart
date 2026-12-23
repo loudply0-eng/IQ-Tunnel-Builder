@@ -40,12 +40,19 @@ class ShareLinkCompatibilityParser {
 
     // Decode a Base64-wrapped subscription only when it contains known links.
     if (!source.contains('://')) {
-      final decoded = _decodeBase64Text(source);
+      final decoded = _decodeBase64Text(source.replaceAll(RegExp(r'\s+'), ''));
       if (decoded != null &&
-          (RegExp(r'^\s*(?:wireguard|wg|vmess)://', multiLine: true, caseSensitive: false).hasMatch(decoded) ||
+          (RegExp(r'^\s*(?:wireguard|wg|vmess|vless|trojan|ss|socks|socks5|hysteria2|hy2)://', multiLine: true, caseSensitive: false).hasMatch(decoded) ||
               RegExp(r'^\s*\[Interface\]\s*$', multiLine: true, caseSensitive: false).hasMatch(decoded))) {
         source = decoded.trim();
       }
+    }
+
+    if (RegExp(r'^\s*\[Interface\]\s*$', multiLine: true, caseSensitive: false).hasMatch(source)) {
+      return ShareLinkCompatibilityImport(
+        outbounds: [WireGuardConfigParser.parseToXrayOutbound(source)],
+        remaining: '',
+      );
     }
 
     final outbounds = <Map<String, dynamic>>[];

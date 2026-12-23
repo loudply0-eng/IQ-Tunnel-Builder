@@ -38,7 +38,7 @@ class EncryptedProfileStore {
         throw const FormatException('A stored profile is not an object.');
       }
       return Map<String, dynamic>.from(item);
-    }).toList(growable: false);
+    }).toList(growable: true);
   }
 
   Future<void> writeAll(List<Map<String, dynamic>> profiles) async {

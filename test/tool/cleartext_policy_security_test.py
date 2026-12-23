@@ -16,6 +16,9 @@ EXPECTED_HTTP_IMPORTS = {
     "lib/main.dart",  # updater; its transport is HTTPS-only
     "lib/openwrt/openwrt_client.dart",  # explicit private-host + one-shot opt-in
 }
+REVIEWED_DIRECT_TRANSPORTS = {
+    "lib/vpn/subscription_loader.dart",  # user-supplied HTTPS subscription only
+}
 
 
 class CleartextPolicyTests(unittest.TestCase):
@@ -40,13 +43,59 @@ class CleartextPolicyTests(unittest.TestCase):
                 r"\bWebView(?:Widget|Controller)?\s*\(",
                 r"\b(?:RawSocket|Socket|WebSocket)\.connect\s*\(",
             )
+            relative = path.relative_to(ROOT).as_posix()
             for pattern in forbidden_new_transports:
-                self.assertIsNone(
-                    re.search(pattern, source),
-                    msg=f"Unreviewed network transport in {path.relative_to(ROOT)}: {pattern}",
-                )
+                match = re.search(pattern, source)
+                if match is not None:
+                    self.assertIn(
+                        relative,
+                        REVIEWED_DIRECT_TRANSPORTS,
+                        msg=f"Unreviewed network transport in {path.relative_to(ROOT)}: {pattern}",
+                    )
 
         self.assertEqual(imports, EXPECTED_HTTP_IMPORTS)
+        direct_transports = {
+            path.relative_to(ROOT).as_posix()
+            for path in dart_files
+            if re.search(r"\bHttpClient\s*\(", path.read_text(encoding="utf-8"))
+        }
+        self.assertEqual(direct_transports, REVIEWED_DIRECT_TRANSPORTS)
+
+    def test_probe_is_only_available_through_the_owned_vpn_network(self):
+        kotlin = ROOT / "packages" / "iqtunnel_xray" / "android" / "src" / "main" / "kotlin" / "com" / "iqtunnel" / "xray"
+        service = (kotlin / "IqTunnelVpnService.kt").read_text(encoding="utf-8")
+        probe = service.split("private fun probeOwnedVpn(", 1)[1].split(
+            "private fun failStart(", 1
+        )[0]
+        self.assertIn("Build.VERSION_CODES.R", probe)
+        self.assertIn("activeService !== this || probeSession !== expected", probe)
+        self.assertIn("cm.activeNetwork != network", probe)
+        self.assertIn("NetworkCapabilities.TRANSPORT_VPN", probe)
+        self.assertIn("capabilities.ownerUid == android.os.Process.myUid()", probe)
+        self.assertIn("network.openConnection(", probe)
+        self.assertIn("https://connectivitycheck.gstatic.com/generate_204", probe)
+        self.assertIn("Proxy.NO_PROXY", probe)
+        self.assertIn("bound.instanceFollowRedirects = false", probe)
+        self.assertIn("bound.connectTimeout = 5000", probe)
+        self.assertIn("bound.readTimeout = 5000", probe)
+        self.assertEqual(probe.count(".openConnection("), 1)
+        self.assertNotIn("protect(", probe)
+        self.assertGreaterEqual(probe.count("isCurrent()"), 4)
+        self.assertIn("probeSession = null", service)
+        self.assertIn("probeGeneration.get() != expected.generation", probe)
+        self.assertIn("probeGeneration.get() == generation", service)
+        self.assertIn("probeGeneration.incrementAndGet()", service)
+        self.assertIn("mainHandler.postDelayed(timeout, 12000)", service)
+
+    def test_reviewed_subscription_transport_is_https_only_and_bounded(self):
+        subscription = (
+            ROOT / "lib" / "vpn" / "subscription_loader.dart"
+        ).read_text(encoding="utf-8")
+        self.assertIn("uri.scheme.toLowerCase() == 'https'", subscription)
+        self.assertIn("uri.userInfo.isEmpty", subscription)
+        self.assertIn("static const maxBytes = 2 * 1024 * 1024", subscription)
+        self.assertIn("redirects <= 3", subscription)
+        self.assertIn("Duration(seconds: 25)", subscription)
 
     def test_update_client_rejects_http_and_downgrade_redirects(self):
         source = (ROOT / "lib" / "main.dart").read_text(encoding="utf-8")

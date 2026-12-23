@@ -17,7 +17,9 @@ import 'app_theme.dart';
 import 'openwrt/openwrt_page.dart';
 import 'security/encrypted_profile_store.dart';
 import 'vpn/libxray_vpn_engine.dart';
+import 'vpn/share_link_endpoint.dart';
 import 'vpn/vpn_engine.dart';
+import 'vpn/tunnel_settings_page.dart';
 import 'update/android_package_installer.dart';
 import 'security/encrypted_vault.dart';
 
@@ -858,6 +860,18 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ),
             const SizedBox(height: 26),
+            Card(
+              child: ListTile(
+                leading: Icon(Icons.tune, color: colors.primary),
+                title: Text(isArabic ? 'إعدادات اتصال VPN' : 'VPN connection settings'),
+                subtitle: Text(isArabic ? 'DNS • MTU • استثناء التطبيقات' : 'DNS • MTU • split tunneling'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(context, MaterialPageRoute<void>(
+                  builder: (_) => const TunnelSettingsPage(),
+                )),
+              ),
+            ),
+            const SizedBox(height: 26),
             Text(
               t('updates'),
               style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
@@ -1125,7 +1139,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           tunnelStatus = state.status;
           tunnelError = state.error;
           if (state.status == VpnEngineStatus.connected) {
-            status = 'النفق متصل فعلياً';
+            status = 'النفق يعمل؛ لم يُختبر وصول الإنترنت بعد.';
           } else if (state.status == VpnEngineStatus.connecting) {
             status = 'جارٍ إنشاء اتصال النفق...';
           } else if (state.status == VpnEngineStatus.disconnecting) {
@@ -1149,7 +1163,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         engineReady = true;
         tunnelStatus = _vpnEngine.status;
         status = tunnelStatus == VpnEngineStatus.connected
-            ? 'النفق متصل فعلياً' : 'محرك VPN جاهز';
+            ? 'النفق يعمل؛ لم يُختبر وصول الإنترنت بعد.' : 'محرك VPN جاهز';
       });
     } catch (error) {
       if (mounted) setState(() {
@@ -1189,8 +1203,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   void _validateShareLinkInput(String payload) {
     final value = payload.trim();
     if (value.isEmpty) throw const FormatException('الصق رابط اتصال أولاً.');
+    // Standard WireGuard configuration files are handled by the engine parser.
+    if (RegExp(r'^\s*\[Interface\]\s*$', multiLine: true, caseSensitive: false).hasMatch(value)) {
+      return;
+    }
     final supported = RegExp(
-      r'^(?:vless|vmess|trojan|ss|socks|socks5|http|https|wireguard|wg)://',
+      r'^(?:vless|vmess|trojan|ss|socks|socks5|http|https|wireguard|wg|hysteria2|hy2)://',
       caseSensitive: false,
     );
     final lines = value.split(RegExp(r'\r?\n')).map((line) => line.trim()).where((line) => line.isNotEmpty);
@@ -1293,12 +1311,26 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         await _vpnEngine.requestNotificationPermission();
       }
       await _vpnEngine.connect(payload, timeout: const Duration(seconds: 120));
-      if (mounted) _showMessage('تم إنشاء نفق VPN والاتصال بالخادم.');
+      if (mounted) _showMessage('تم تشغيل النفق. اختبر وصول الإنترنت.');
     } catch (error) {
       if (mounted) {
         setState(() { tunnelError = error.toString(); status = 'فشل اتصال النفق: $error'; });
         _showMessage('تعذر الاتصال: $error');
       }
+    } finally {
+      if (mounted) setState(() => tunnelBusy = false);
+    }
+  }
+
+  Future<void> _checkTunnelConnectivity() async {
+    final engine = _vpnEngine;
+    if (engine is! LibXrayVpnEngineAdapter || tunnelBusy) return;
+    setState(() { tunnelBusy = true; status = 'جارٍ اختبار الوصول عبر HTTPS...'; });
+    try {
+      final result = await engine.checkConnectivity();
+      if (mounted) setState(() => status = result);
+    } catch (_) {
+      if (mounted) setState(() => status = 'تعذر التحقق من حالة النفق.');
     } finally {
       if (mounted) setState(() => tunnelBusy = false);
     }
@@ -1312,6 +1344,143 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (mounted) _showMessage('تم قطع اتصال النفق.');
     } catch (error) {
       if (mounted) _showMessage('تعذر قطع الاتصال: $error');
+    } finally {
+      if (mounted) setState(() => tunnelBusy = false);
+    }
+  }
+
+  Future<void> _editProfile(Map<String, dynamic> profile) async {
+    final id = profile['id']?.toString();
+    if (id == null || tunnelBusy ||
+        (activeProfileId == id && tunnelStatus == VpnEngineStatus.connected)) {
+      _showMessage('اقطع الاتصال قبل تعديل السيرفر.');
+      return;
+    }
+    final originalPayload = _profilePayload(profile);
+    final originalName = profile['name']?.toString() ?? '';
+    final endpoint = ShareLinkEndpoint.tryParse(originalPayload ?? '');
+    var name = originalName;
+    var payload = originalPayload ?? '';
+    var host = endpoint?.host ?? '';
+    var port = endpoint?.port.toString() ?? '';
+    var rawMode = endpoint == null;
+    String? error;
+    final updated = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('تعديل السيرفر'),
+          scrollable: true,
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                initialValue: name,
+                onChanged: (value) => name = value,
+                decoration: const InputDecoration(labelText: 'اسم السيرفر'),
+              ),
+              if (rawMode)
+                TextFormField(
+                  key: const ValueKey('raw-vpn-link'),
+                  initialValue: payload,
+                  onChanged: (value) => payload = value,
+                  minLines: 4,
+                  maxLines: 8,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  enableIMEPersonalizedLearning: false,
+                  textDirection: TextDirection.ltr,
+                  decoration: const InputDecoration(
+                    labelText: 'رابط الاتصال',
+                    helperText: 'الرابط ممكن يحتوي بيانات دخول. لا تشاركه.',
+                  ),
+                )
+              else ...[
+                const Text('العنوان والمنفذ فقط يتغيّران. بقية الرابط تبقى نفسها.'),
+                TextFormField(
+                  key: const ValueKey('vpn-endpoint-host'),
+                  initialValue: host,
+                  onChanged: (value) => host = value,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  textDirection: TextDirection.ltr,
+                  decoration: const InputDecoration(labelText: 'عنوان السيرفر'),
+                ),
+                TextFormField(
+                  key: const ValueKey('vpn-endpoint-port'),
+                  initialValue: port,
+                  onChanged: (value) => port = value,
+                  keyboardType: TextInputType.number,
+                  textDirection: TextDirection.ltr,
+                  decoration: const InputDecoration(labelText: 'المنفذ'),
+                ),
+                TextButton(
+                  onPressed: () {
+                    try {
+                      final draft = endpoint!.replaceEndpoint(host, port);
+                      setDialogState(() {
+                        payload = draft;
+                        rawMode = true;
+                        error = null;
+                      });
+                    } on FormatException catch (input) {
+                      setDialogState(() => error = input.message);
+                    }
+                  },
+                  child: const Text('تعديل الرابط الكامل'),
+                ),
+              ],
+              if (error != null) Text(error!),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () {
+                try {
+                  final candidate = rawMode
+                      ? payload.trim()
+                      : endpoint!.replaceEndpoint(host, port);
+                  _validateShareLinkInput(candidate);
+                  Navigator.pop(dialogContext, candidate);
+                } on FormatException catch (input) {
+                  setDialogState(() => error = input.message);
+                }
+              },
+              child: const Text('حفظ'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (updated == null || !mounted || tunnelBusy ||
+        (activeProfileId == id && tunnelStatus == VpnEngineStatus.connected)) return;
+    setState(() => tunnelBusy = true);
+    try {
+      await _profilesLoadFuture;
+      final profiles = await _profileStore.readAll();
+      final index = profiles.indexWhere((p) => p['id']?.toString() == id);
+      if (index < 0 ||
+          _profilePayload(profiles[index]) != originalPayload ||
+          (profiles[index]['name']?.toString() ?? '') != originalName) {
+        if (mounted) _showMessage('تغيّر الملف أثناء التعديل. افتحه من جديد.');
+        return;
+      }
+      profiles[index] = {
+        ...profiles[index],
+        'name': name.trim().isEmpty ? 'سيرفر جديد' : name.trim(),
+        'payload': updated,
+      };
+      await _profileStore.writeAll(profiles);
+      if (mounted) {
+        setState(() => savedProfiles = profiles);
+        _showMessage('تم حفظ التعديل. ما اتصل التطبيق بالخادم.');
+      }
+    } catch (_) {
+      if (mounted) _showMessage('تعذر تعديل السيرفر. تحقق من الرابط.');
     } finally {
       if (mounted) setState(() => tunnelBusy = false);
     }
@@ -1557,7 +1726,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           Text(
                             !engineReady ? 'تهيئة محرك الاتصال...'
                                 : tunnelStatus == VpnEngineStatus.connected
-                                    ? 'النفق متصل بالخادم' : 'محرك VPN جاهز',
+                                    ? 'نفق VPN نشط' : 'محرك VPN جاهز',
                             style: const TextStyle(fontSize: 18),
                           ),
                           const SizedBox(height: 6),
@@ -1572,6 +1741,22 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           ] else
                             Text('إحصائيات حركة المرور قيد الربط',
                                 style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 12)),
+                          // Upload-only counters indicate TUN ingress, not Internet reachability.
+                          if (tunnelStatus == VpnEngineStatus.connected &&
+                              trafficStatsAvailable && uploadTotal >= 16384 &&
+                              downloadTotal == 0)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: Text(
+                                'تنبيه: توجد بيانات صاعدة بلا أي بيانات راجعة. '
+                                'اتصال المحرك لا يؤكد عمل الإنترنت. افحص مسار TUN وDNS والسيرفر.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: Theme.of(context).colorScheme.error,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ),
                           if (tunnelError != null && tunnelStatus != VpnEngineStatus.connected)
                             Padding(
                               padding: const EdgeInsets.only(top: 8),
@@ -1600,6 +1785,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                       : 'اتصال بأول سيرفر محفوظ'),
                         ),
                       ),
+                      if (tunnelStatus == VpnEngineStatus.connected &&
+                          _vpnEngine is LibXrayVpnEngineAdapter)
+                        OutlinedButton.icon(
+                          onPressed: tunnelBusy ? null : _checkTunnelConnectivity,
+                          icon: const Icon(Icons.network_check),
+                          label: const Text('اختبار وصول الإنترنت'),
+                        ),
                       const SizedBox(height: 12),
                       const SizedBox(height: 10),
                       SizedBox(
@@ -1634,6 +1826,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                   onPressed: tunnelBusy || !engineReady ? null
                                       : active ? _disconnectTunnel : () => _connectProfile(profile),
                                   icon: Icon(active ? Icons.stop_circle_outlined : Icons.play_circle_outline),
+                                ),
+                                IconButton(
+                                  tooltip: 'تعديل',
+                                  onPressed: tunnelBusy || active ? null : () => _editProfile(profile),
+                                  icon: const Icon(Icons.edit_outlined),
                                 ),
                                 IconButton(
                                   tooltip: 'حذف',

@@ -5,6 +5,14 @@ import 'package:iq_tunnel/vpn/libxray_vpn_engine.dart';
 
 void main() {
   group('ShareLinkCompatibilityParser', () {
+    test('unwraps Base64 VLESS subscription for native conversion', () {
+      const links = 'vless://uuid@example.com:443\ntrojan://password@example.com:443';
+      final result = ShareLinkCompatibilityParser.extract(base64Encode(utf8.encode(links)));
+      expect(result.remaining, links);
+      expect(result.outbounds, isEmpty);
+    });
+
+
     test('parses legacy VMess QR JSON into a native Xray outbound', () {
       final encoded = base64Encode(utf8.encode(jsonEncode(<String, dynamic>{
         'v': '2',
