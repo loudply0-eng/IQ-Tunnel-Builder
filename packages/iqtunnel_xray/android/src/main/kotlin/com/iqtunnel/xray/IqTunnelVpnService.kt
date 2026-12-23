@@ -179,7 +179,8 @@ class IqTunnelVpnService : VpnService() {
                 connectionCallback?.onConnected()
                 connectionCallback = null
             }
-            updateNotification("VPN tunnel connected")
+            // Native engine startup is not proof of end-to-end Internet access.
+            updateNotification("VPN engine started - Internet not yet verified")
         } catch (_: Throwable) {
             stopTunnelInternal()
             failStart("Could not establish the Xray VPN tunnel. Check the profile and device compatibility.")
