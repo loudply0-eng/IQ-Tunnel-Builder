@@ -1741,6 +1741,22 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           ] else
                             Text('إحصائيات حركة المرور قيد الربط',
                                 style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 12)),
+                          // Upload-only counters indicate TUN ingress, not Internet reachability.
+                          if (tunnelStatus == VpnEngineStatus.connected &&
+                              trafficStatsAvailable && uploadTotal >= 16384 &&
+                              downloadTotal == 0)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: Text(
+                                'تنبيه: توجد بيانات صاعدة بلا أي بيانات راجعة. '
+                                'اتصال المحرك لا يؤكد عمل الإنترنت. افحص مسار TUN وDNS والسيرفر.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: Theme.of(context).colorScheme.error,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ),
                           if (tunnelError != null && tunnelStatus != VpnEngineStatus.connected)
                             Padding(
                               padding: const EdgeInsets.only(top: 8),
