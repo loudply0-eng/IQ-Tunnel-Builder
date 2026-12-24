@@ -84,7 +84,10 @@ class IqTunnelXrayPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                     val intent = Intent(appContext, IqTunnelVpnService::class.java)
                         .setAction(IqTunnelVpnService.ACTION_STOP)
                     // Complete the Flutter Future only after the native TUN/Core are closed.
-                    IqTunnelVpnService.disconnectCallback = { result.success(null) }
+                    IqTunnelVpnService.disconnectCallback = { stopped ->
+                        if (stopped) result.success(null)
+                        else result.error("IQT_STOP_UNCONFIRMED", "VPN shutdown not confirmed.", null)
+                    }
                     appContext.startService(intent)
                 }
                 "isRunning" -> {
