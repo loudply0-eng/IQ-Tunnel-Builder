@@ -288,17 +288,48 @@ class LibXrayVpnEngineAdapter implements VpnEngine {
   }
 
   Future<List<Map<String, dynamic>>> _outboundsFor(String payload) async {
-    final compatible = ShareLinkCompatibilityParser.extract(payload);
-    if (compatible.remaining.isEmpty) {
-      return compatible.outbounds;
+    final candidates = ShareLinkCompatibilityParser.orderedCandidates(payload);
+    if (candidates.isEmpty) throw const FormatException('لا توجد عقدة اتصال.');
+    final primary = ShareLinkCompatibilityParser.extract(candidates.first);
+    // The native converter omits invalid nodes. Never let a later valid node
+    // silently replace the first chosen node when its conversion fails.
+    final first = primary.outbounds.isNotEmpty
+        ? primary.outbounds
+        : await _client.convertShareLinksToOutbounds(primary.remaining);
+    if (first.length != 1) throw const FormatException('تعذر تحديد السيرفر الأول المختار.');
+    final ordered = <Map<String, dynamic>>[first.single];
+    final batch = <String>[];
+    Future<void> flush() async {
+      if (batch.isEmpty) return;
+      final text = batch.join('\n');
+      batch.clear();
+      try {
+        ordered.addAll(await _client.convertShareLinksToOutbounds(text));
+      } catch (_) {
+        // No usable downstream node in this batch; never change the primary.
+      }
     }
-
-    final nativeOutbounds =
-        await _client.convertShareLinksToOutbounds(compatible.remaining);
-    return <Map<String, dynamic>>[
-      ...compatible.outbounds,
-      ...nativeOutbounds,
-    ];
+    for (final candidate in candidates.skip(1)) {
+      final ShareLinkCompatibilityImport part;
+      try {
+        part = ShareLinkCompatibilityParser.extract(candidate);
+      } catch (_) {
+        // An invalid later compatibility node cannot displace the primary.
+        continue;
+      }
+      if (part.outbounds.isNotEmpty) {
+        await flush();
+        ordered.addAll(part.outbounds);
+      } else if (part.remaining.startsWith('{')) {
+        await flush();
+        batch.add(part.remaining);
+        await flush();
+      } else if (part.remaining.isNotEmpty) {
+        batch.add(part.remaining);
+      }
+    }
+    await flush();
+    return ordered;
   }
 
   void _handleNativeEvent(Map<String, Object?> event) {
