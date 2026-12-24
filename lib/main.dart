@@ -957,6 +957,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   late final Future<void> _profilesLoadFuture;
   bool engineReady = false;
   bool tunnelBusy = false;
+  bool _routeAppProbe = false;
+  bool _checkingOwnedInternet = false;
+  String? _ownedInternetResult;
+  int _ownedInternetGeneration = 0;
   VpnEngineStatus tunnelStatus = VpnEngineStatus.disconnected;
   late final VpnEngine _vpnEngine =
       widget.vpnEngine ?? LibXrayVpnEngineAdapter();
@@ -1122,10 +1126,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       _tunnelStateSubscription = _vpnEngine.watchConnectionState().listen((state) {
         if (!mounted) return;
         setState(() {
+          if (tunnelStatus != state.status) {
+            _ownedInternetGeneration++;
+            _checkingOwnedInternet = false;
+            _ownedInternetResult = null;
+          }
           tunnelStatus = state.status;
           tunnelError = state.error;
           if (state.status == VpnEngineStatus.connected) {
-            status = 'النفق متصل فعلياً';
+            status = 'محرك النفق يعمل؛ مرور الإنترنت غير مؤكد';
           } else if (state.status == VpnEngineStatus.connecting) {
             status = 'جارٍ إنشاء اتصال النفق...';
           } else if (state.status == VpnEngineStatus.disconnecting) {
@@ -1149,7 +1158,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         engineReady = true;
         tunnelStatus = _vpnEngine.status;
         status = tunnelStatus == VpnEngineStatus.connected
-            ? 'النفق متصل فعلياً' : 'محرك VPN جاهز';
+            ? 'محرك النفق يعمل؛ مرور الإنترنت غير مؤكد' : 'محرك VPN جاهز';
       });
     } catch (error) {
       if (mounted) setState(() {
@@ -1279,7 +1288,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _connectProfile(Map<String, dynamic> profile) async {
-    if (!engineReady || tunnelBusy) return;
+    if (!engineReady || tunnelBusy || tunnelStatus != VpnEngineStatus.disconnected) return;
+    final engine = _vpnEngine;
+    if (engine is LibXrayVpnEngineAdapter) engine.routeAppForNextConnection = _routeAppProbe;
     final payload = _profilePayload(profile);
     if (payload == null) { _showMessage('ملف الاتصال هذا غير صالح؛ أعد استيراده.'); return; }
     setState(() {
@@ -1302,6 +1313,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     } finally {
       if (mounted) setState(() => tunnelBusy = false);
     }
+  }
+
+  Future<void> _checkOwnedInternet() async {
+    final engine = _vpnEngine;
+    if (engine is! LibXrayVpnEngineAdapter || _checkingOwnedInternet ||
+        tunnelStatus != VpnEngineStatus.connected) return;
+    final generation = _ownedInternetGeneration;
+    setState(() { _checkingOwnedInternet = true; _ownedInternetResult = null; });
+    final result = await engine.checkConnectivity();
+    if (!mounted || generation != _ownedInternetGeneration ||
+        tunnelStatus != VpnEngineStatus.connected) return;
+    setState(() { _checkingOwnedInternet = false; _ownedInternetResult = result; });
   }
 
   Future<void> _disconnectTunnel() async {
@@ -1600,6 +1623,24 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                       : 'اتصال بأول سيرفر محفوظ'),
                         ),
                       ),
+                      if (_vpnEngine is LibXrayVpnEngineAdapter)
+                        SwitchListTile(
+                          title: const Text('مرور تطبيق IQ Tunnel عبر VPN'),
+                          subtitle: const Text('اختياري، يطبق عند الاتصال التالي ويتيح فحص HTTPS داخل النفق.'),
+                          value: _routeAppProbe,
+                          onChanged: tunnelBusy || tunnelStatus != VpnEngineStatus.disconnected
+                              ? null : (value) => setState(() => _routeAppProbe = value),
+                        ),
+                      if (_vpnEngine is LibXrayVpnEngineAdapter &&
+                          tunnelStatus == VpnEngineStatus.connected) ...[
+                        OutlinedButton.icon(
+                          onPressed: _checkingOwnedInternet || tunnelBusy ? null : _checkOwnedInternet,
+                          icon: const Icon(Icons.network_check),
+                          label: Text(_checkingOwnedInternet ? 'جارٍ التحقق...' : 'اختبار مرور الإنترنت داخل النفق'),
+                        ),
+                        if (_ownedInternetResult != null)
+                          Text(_ownedInternetResult!, key: const Key('owned-vpn-internet-result')),
+                      ],
                       const SizedBox(height: 12),
                       const SizedBox(height: 10),
                       SizedBox(
