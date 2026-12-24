@@ -210,7 +210,11 @@ class LibXrayVpnEngineAdapter implements VpnEngine {
     String payload, {
     Duration timeout = const Duration(seconds: 45),
   }) async {
+    if (_status != VpnEngineStatus.disconnected) {
+      throw StateError("Previous VPN ownership is not resolved.");
+    }
     final outbounds = await _outboundsFor(payload);
+    if (_status != VpnEngineStatus.disconnected) throw StateError("VPN state changed.");
     final config = jsonDecode(XrayClientConfigBuilder.fromOutbounds(outbounds)) as Map<String, dynamic>;
     _routeAppForSession = routeAppForNextConnection;
     config['iqtunnelAndroid'] = {'routeApp': _routeAppForSession};
@@ -226,16 +230,19 @@ class LibXrayVpnEngineAdapter implements VpnEngine {
       if (_status != VpnEngineStatus.connected) {
         _setStatus(VpnEngineStatus.connected);
       }
-    } catch (_) {
-      // Do not surface native config payloads, UUIDs, endpoints or credentials.
+    } catch (error) {
+      // Explicit permission refusal is before admission; other failures are uncertain.
       _lastError = 'تعذر إنشاء نفق VPN. تحقق من الإذن وملف الاتصال والشبكة.';
-      _setStatus(VpnEngineStatus.disconnected, error: _lastError);
+      final refused = error is PlatformException &&
+          (error.code == 'IQT_VPN_PERMISSION_DENIED' || error.code == 'IQT_VPN_PERMISSION');
+      _setStatus(refused ? VpnEngineStatus.disconnected : VpnEngineStatus.unknown, error: _lastError);
       throw StateError(_lastError!);
     }
   }
 
   /// Only Android's verified owner-bound VPN Network supplies this evidence.
   Future<String> checkConnectivity() async {
+    if (_status == VpnEngineStatus.unknown) return 'حالة النفق غير مؤكدة.';
     if (_status != VpnEngineStatus.connected) return 'النفق غير مشغّل.';
     if (!_routeAppForSession) return 'فعّل مرور التطبيق عبر النفق ثم أعد الاتصال لإجراء الاختبار.';
     final generation = _probeGeneration;
@@ -262,19 +269,8 @@ class LibXrayVpnEngineAdapter implements VpnEngine {
       await _client.disconnect();
       _setStatus(VpnEngineStatus.disconnected);
     } catch (_) {
-      // If the native state probe also fails, prefer "possibly connected"
-      // over falsely claiming that a tunnel has definitely stopped.
-      var stillRunning = true;
-      try {
-        stillRunning = await _client.isRunning();
-      } catch (_) {
-        // Preserve the safe default.
-      }
-      _lastError = 'تعذر تأكيد فصل نفق VPN. أعد المحاولة وتحقق من حالة الاتصال.';
-      _setStatus(
-        stillRunning ? VpnEngineStatus.connected : VpnEngineStatus.disconnected,
-        error: _lastError,
-      );
+      _lastError = 'لم يتأكد توقف النفق. أعد محاولة قطع الاتصال.';
+      _setStatus(VpnEngineStatus.unknown, error: _lastError);
       throw StateError(_lastError!);
     }
   }
@@ -315,9 +311,10 @@ class LibXrayVpnEngineAdapter implements VpnEngine {
       case 'disconnected':
         _setStatus(VpnEngineStatus.disconnected);
         break;
+      case 'unknown':
       case 'error':
-        _lastError = event['message']?.toString() ?? 'Native Xray engine failed.';
-        _setStatus(VpnEngineStatus.disconnected, error: _lastError);
+        _lastError = 'حالة النفق غير مؤكدة؛ أعد محاولة قطع الاتصال.';
+        _setStatus(VpnEngineStatus.unknown, error: _lastError);
         break;
     }
   }
