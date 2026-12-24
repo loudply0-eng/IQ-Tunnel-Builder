@@ -1304,7 +1304,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         await _vpnEngine.requestNotificationPermission();
       }
       await _vpnEngine.connect(payload, timeout: const Duration(seconds: 120));
-      if (mounted) _showMessage('تم إنشاء نفق VPN والاتصال بالخادم.');
+      if (mounted) _showMessage('تم تشغيل محرك VPN؛ مرور الإنترنت غير مؤكد حتى الفحص.');
     } catch (error) {
       if (mounted) {
         setState(() { tunnelError = error.toString(); status = 'فشل اتصال النفق: $error'; });
@@ -1580,7 +1580,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           Text(
                             !engineReady ? 'تهيئة محرك الاتصال...'
                                 : tunnelStatus == VpnEngineStatus.connected
-                                    ? 'النفق متصل بالخادم' : 'محرك VPN جاهز',
+                                    ? 'محرك VPN يعمل' : 'محرك VPN جاهز',
                             style: const TextStyle(fontSize: 18),
                           ),
                           const SizedBox(height: 6),
