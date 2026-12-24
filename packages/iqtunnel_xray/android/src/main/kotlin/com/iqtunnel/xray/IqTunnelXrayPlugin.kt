@@ -104,6 +104,7 @@ class IqTunnelXrayPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                     result.success(response.optJSONObject("data")?.optString("version") ?: "")
                 }
                 "getTrafficStats" -> result.success(LibXray.getTrafficStats())
+                "probeActiveVpn" -> IqTunnelVpnService.probeActiveVpn { outcome -> result.success(outcome) }
                 else -> result.notImplemented()
             }
         } catch (error: Throwable) {
