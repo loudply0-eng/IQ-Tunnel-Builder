@@ -1137,6 +1137,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             status = 'محرك النفق يعمل؛ مرور الإنترنت غير مؤكد';
           } else if (state.status == VpnEngineStatus.connecting) {
             status = 'جارٍ إنشاء اتصال النفق...';
+          } else if (state.status == VpnEngineStatus.unknown) {
+            status = 'حالة النفق غير مؤكدة؛ أعد محاولة قطع الاتصال.';
           } else if (state.status == VpnEngineStatus.disconnecting) {
             status = 'جارٍ قطع اتصال النفق...';
           } else {
@@ -1608,7 +1610,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         width: double.infinity,
                         child: FilledButton.icon(
                           onPressed: !engineReady || tunnelBusy ? null
-                              : tunnelStatus == VpnEngineStatus.connected
+                              : (tunnelStatus == VpnEngineStatus.connected || tunnelStatus == VpnEngineStatus.unknown)
                                   ? _disconnectTunnel
                                   : savedProfiles.isEmpty ? null : () => _connectProfile(savedProfiles.first),
                           icon: tunnelBusy
@@ -1617,6 +1619,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                               : Icon(tunnelStatus == VpnEngineStatus.connected
                                   ? Icons.stop_circle_rounded : Icons.power_rounded),
                           label: Text(tunnelBusy ? 'جارٍ تنفيذ الطلب...'
+                              : tunnelStatus == VpnEngineStatus.unknown ? 'أعد محاولة قطع الاتصال'
                               : tunnelStatus == VpnEngineStatus.connected
                                   ? 'إيقاف اتصال VPN'
                                   : savedProfiles.isEmpty ? 'أضف سيرفر حتى تتصل'
