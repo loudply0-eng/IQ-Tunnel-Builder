@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/services.dart';
 import 'dart:math' as math;
 
 import 'libxray_api.dart';
@@ -97,6 +98,9 @@ class LibXrayVpnEngineAdapter implements VpnEngine {
   StreamSubscription<Map<String, Object?>>? _eventSubscription;
   VpnEngineStatus _status = VpnEngineStatus.disconnected;
   String? _lastError;
+  bool routeAppForNextConnection = false;
+  bool _routeAppForSession = false;
+  int _probeGeneration = 0;
 
   @override
   VpnEngineStatus get status => _status;
@@ -206,24 +210,57 @@ class LibXrayVpnEngineAdapter implements VpnEngine {
     String payload, {
     Duration timeout = const Duration(seconds: 45),
   }) async {
+    if (_status != VpnEngineStatus.disconnected) {
+      throw StateError("Previous VPN ownership is not resolved.");
+    }
     final outbounds = await _outboundsFor(payload);
-    final xrayJson = XrayClientConfigBuilder.fromOutbounds(outbounds);
+    if (_status != VpnEngineStatus.disconnected) throw StateError("VPN state changed.");
+    final config = jsonDecode(XrayClientConfigBuilder.fromOutbounds(outbounds)) as Map<String, dynamic>;
+    _routeAppForSession = routeAppForNextConnection;
+    config['iqtunnelAndroid'] = {'routeApp': _routeAppForSession};
+    final xrayJson = jsonEncode(config);
     _lastError = null;
     _setStatus(VpnEngineStatus.connecting);
     try {
       await _client.connect(xrayJson).timeout(timeout);
       final running = await _client.isRunning();
+      if (_status != VpnEngineStatus.connecting && _status != VpnEngineStatus.connected) {
+        throw StateError("VPN start result is no longer current.");
+      }
       if (!running && _status != VpnEngineStatus.connected) {
         throw StateError('The native Xray core did not remain running.');
       }
       if (_status != VpnEngineStatus.connected) {
         _setStatus(VpnEngineStatus.connected);
       }
-    } catch (_) {
-      // Do not surface native config payloads, UUIDs, endpoints or credentials.
+    } catch (error) {
+      // Explicit permission refusal is before admission; other failures are uncertain.
       _lastError = 'تعذر إنشاء نفق VPN. تحقق من الإذن وملف الاتصال والشبكة.';
-      _setStatus(VpnEngineStatus.disconnected, error: _lastError);
+      final refused = error is PlatformException &&
+          (error.code == 'IQT_VPN_PERMISSION_DENIED' || error.code == 'IQT_VPN_PERMISSION');
+      _setStatus(refused ? VpnEngineStatus.disconnected : VpnEngineStatus.unknown, error: _lastError);
       throw StateError(_lastError!);
+    }
+  }
+
+  /// Only Android's verified owner-bound VPN Network supplies this evidence.
+  Future<String> checkConnectivity() async {
+    if (_status == VpnEngineStatus.unknown) return 'حالة النفق غير مؤكدة.';
+    if (_status != VpnEngineStatus.connected) return 'النفق غير مشغّل.';
+    if (!_routeAppForSession) return 'فعّل مرور التطبيق عبر النفق ثم أعد الاتصال لإجراء الاختبار.';
+    final generation = _probeGeneration;
+    try {
+      final result = await const MethodChannel('iq_tunnel/libxray')
+          .invokeMethod<String>('probeActiveVpn')
+          .timeout(const Duration(seconds: 14));
+      if (_status != VpnEngineStatus.connected || generation != _probeGeneration) {
+        return 'تغيّرت حالة النفق أثناء الفحص؛ أعد المحاولة.';
+      }
+      if (result == 'ok') return 'نجح فحص وصول هذا التطبيق عبر نفق VPN (HTTPS).';
+      if (result == 'failed') return 'ما نجح فحص وصول هذا التطبيق عبر النفق.';
+      return 'ما قدرنا نثبت مسار الفحص داخل النفق؛ ما نستخدم الاتصال العادي.';
+    } catch (_) {
+      return 'فحص الوصول داخل النفق غير متاح على هذا الجهاز.';
     }
   }
 
@@ -235,19 +272,8 @@ class LibXrayVpnEngineAdapter implements VpnEngine {
       await _client.disconnect();
       _setStatus(VpnEngineStatus.disconnected);
     } catch (_) {
-      // If the native state probe also fails, prefer "possibly connected"
-      // over falsely claiming that a tunnel has definitely stopped.
-      var stillRunning = true;
-      try {
-        stillRunning = await _client.isRunning();
-      } catch (_) {
-        // Preserve the safe default.
-      }
-      _lastError = 'تعذر تأكيد فصل نفق VPN. أعد المحاولة وتحقق من حالة الاتصال.';
-      _setStatus(
-        stillRunning ? VpnEngineStatus.connected : VpnEngineStatus.disconnected,
-        error: _lastError,
-      );
+      _lastError = 'لم يتأكد توقف النفق. أعد محاولة قطع الاتصال.';
+      _setStatus(VpnEngineStatus.unknown, error: _lastError);
       throw StateError(_lastError!);
     }
   }
@@ -262,17 +288,48 @@ class LibXrayVpnEngineAdapter implements VpnEngine {
   }
 
   Future<List<Map<String, dynamic>>> _outboundsFor(String payload) async {
-    final compatible = ShareLinkCompatibilityParser.extract(payload);
-    if (compatible.remaining.isEmpty) {
-      return compatible.outbounds;
+    final candidates = ShareLinkCompatibilityParser.orderedCandidates(payload);
+    if (candidates.isEmpty) throw const FormatException('لا توجد عقدة اتصال.');
+    final primary = ShareLinkCompatibilityParser.extract(candidates.first);
+    // The native converter omits invalid nodes. Never let a later valid node
+    // silently replace the first chosen node when its conversion fails.
+    final first = primary.outbounds.isNotEmpty
+        ? primary.outbounds
+        : await _client.convertShareLinksToOutbounds(primary.remaining);
+    if (first.length != 1) throw const FormatException('تعذر تحديد السيرفر الأول المختار.');
+    final ordered = <Map<String, dynamic>>[first.single];
+    final batch = <String>[];
+    Future<void> flush() async {
+      if (batch.isEmpty) return;
+      final text = batch.join('\n');
+      batch.clear();
+      try {
+        ordered.addAll(await _client.convertShareLinksToOutbounds(text));
+      } catch (_) {
+        // No usable downstream node in this batch; never change the primary.
+      }
     }
-
-    final nativeOutbounds =
-        await _client.convertShareLinksToOutbounds(compatible.remaining);
-    return <Map<String, dynamic>>[
-      ...compatible.outbounds,
-      ...nativeOutbounds,
-    ];
+    for (final candidate in candidates.skip(1)) {
+      final ShareLinkCompatibilityImport part;
+      try {
+        part = ShareLinkCompatibilityParser.extract(candidate);
+      } catch (_) {
+        // An invalid later compatibility node cannot displace the primary.
+        continue;
+      }
+      if (part.outbounds.isNotEmpty) {
+        await flush();
+        ordered.addAll(part.outbounds);
+      } else if (part.remaining.startsWith('{')) {
+        await flush();
+        batch.add(part.remaining);
+        await flush();
+      } else if (part.remaining.isNotEmpty) {
+        batch.add(part.remaining);
+      }
+    }
+    await flush();
+    return ordered;
   }
 
   void _handleNativeEvent(Map<String, Object?> event) {
@@ -288,14 +345,16 @@ class LibXrayVpnEngineAdapter implements VpnEngine {
       case 'disconnected':
         _setStatus(VpnEngineStatus.disconnected);
         break;
+      case 'unknown':
       case 'error':
-        _lastError = event['message']?.toString() ?? 'Native Xray engine failed.';
-        _setStatus(VpnEngineStatus.disconnected, error: _lastError);
+        _lastError = 'حالة النفق غير مؤكدة؛ أعد محاولة قطع الاتصال.';
+        _setStatus(VpnEngineStatus.unknown, error: _lastError);
         break;
     }
   }
 
   void _setStatus(VpnEngineStatus value, {String? error}) {
+    if (_status != value) _probeGeneration++;
     _status = value;
     _states.add(VpnEngineState(status: value, error: error ?? _lastError));
   }
