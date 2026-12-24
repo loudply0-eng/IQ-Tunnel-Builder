@@ -28,7 +28,9 @@ class IqTunnelVpnService : VpnService() {
         fun onFailed(safeMessage: String)
     }
 
-    private val executor = Executors.newSingleThreadExecutor()
+    // All instances mutate the same Go process-global state.
+    private val executor = nativeLifecycleExecutor
+    private var nativeLease: NativeLifecycleGate.Lease<IqTunnelVpnService>? = null
     private var vpnInterface: ParcelFileDescriptor? = null
     private var nativeStarted = false
     private var nativeStartAttempted = false
@@ -39,7 +41,6 @@ class IqTunnelVpnService : VpnService() {
 
     override fun onCreate() {
         super.onCreate()
-        activeService = this
         if (dialerControllerRegistered.compareAndSet(false, true)) {
             LibXray.registerDialerController(processDialerController)
             LibXray.registerListenerController(processDialerController)
@@ -50,23 +51,35 @@ class IqTunnelVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> {
-                val generation = probeGeneration.incrementAndGet()
+                val generation = nextNativeGeneration.incrementAndGet()
+                probeGeneration.set(generation)
+                latestUiLifecycleGeneration.set(generation)
                 probeSession = null
-                startForeground(NOTIFICATION_ID, buildNotification("Starting secure tunnel"))
+                val callback = connectionCallback
+                connectionCallback = null
+                try { startForeground(NOTIFICATION_ID, buildNotification("Starting secure tunnel")) }
+                catch (_: RuntimeException) {
+                    failStart("VPN foreground service unavailable.", generation, callback)
+                    return START_NOT_STICKY
+                }
                 val xrayJson = intent.getStringExtra(EXTRA_XRAY_JSON)
                 if (xrayJson.isNullOrBlank()) {
-                    failStart("Xray configuration is empty.")
+                    failStart("Xray configuration is empty.", generation, callback)
                 } else {
-                    executor.execute { startTunnel(xrayJson, generation) }
+                    executor.execute { startTunnel(xrayJson, generation, callback) }
                 }
             }
             ACTION_STOP -> {
-                probeGeneration.incrementAndGet()
+                probeGeneration.set(nextNativeGeneration.incrementAndGet())
                 probeSession = null
-                executor.execute { stopTunnel() }
+                val stopGeneration = probeGeneration.get()
+                latestUiLifecycleGeneration.set(stopGeneration)
+                val callback = disconnectCallback
+                disconnectCallback = null
+                executor.execute { stopTunnel(stopGeneration, callback) }
             }
             else -> {
-                probeGeneration.incrementAndGet()
+                probeGeneration.set(nextNativeGeneration.incrementAndGet())
                 probeSession = null
                 stopForeground(true)
                 stopSelf(startId)
@@ -75,9 +88,24 @@ class IqTunnelVpnService : VpnService() {
         return START_NOT_STICKY
     }
 
-    private fun startTunnel(xrayJson: String, generation: Long) {
+    private fun startTunnel(xrayJson: String, generation: Long, callback: ConnectionCallback?) {
         try {
-            if (nativeStarted || vpnInterface != null) stopTunnelInternal()
+            if (probeGeneration.get() != generation) {
+                failStart("VPN start request superseded.", generation, callback)
+                return
+            }
+            if (nativeLease != null && !stopTunnelInternal()) {
+                failStart("Previous native tunnel shutdown is not confirmed.", generation, callback)
+                return
+            }
+            if (probeGeneration.get() != generation) {
+                failStart("VPN start request superseded.", generation, callback)
+                return
+            }
+            val lease = nativeLifecycleGate.claim(this, generation)
+                ?: throw IOException("Another native tunnel owner is unresolved.")
+            nativeLease = lease
+            activeService = this
 
             val config = JSONObject(xrayJson)
             // App-only metadata is removed before passing JSON to libXray.
@@ -158,8 +186,8 @@ class IqTunnelVpnService : VpnService() {
             // A single process-wide controller is registered once. Its active
             // service target changes across reconnects, avoiding leaked callback
             // instances in libXray's process-global dialer registry.
-            LibXray.setDNS(processDialerController, dnsServers[0] + ":53")
             dnsConfigured = true
+            LibXray.setDNS(processDialerController, dnsServers[0] + ":53")
             LibXray.setTunFd(established.fd.toLong())
             nativeStartAttempted = true
 
@@ -173,66 +201,89 @@ class IqTunnelVpnService : VpnService() {
             }
 
             nativeStarted = true
+            if (probeGeneration.get() != generation || !nativeLifecycleGate.owns(lease)) {
+                stopTunnelInternal()
+                failStart("VPN start request superseded.", generation, callback)
+                return
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && routeApp &&
                 probeGeneration.get() == generation) {
                 probeSession = ProbeSession(previousNetwork, generation)
             }
-            publishState("connected")
+            publishState("connected", generation = generation)
             mainHandler.post {
-                connectionCallback?.onConnected()
-                connectionCallback = null
+                if (activeService === this && probeGeneration.get() == generation)
+                    callback?.onConnected()
+                else callback?.onFailed("VPN start request superseded.")
             }
             // Native engine startup is not proof of end-to-end Internet access.
             updateNotification("VPN engine started - Internet not yet verified")
         } catch (_: Throwable) {
             stopTunnelInternal()
-            failStart("Could not establish the Xray VPN tunnel. Check the profile and device compatibility.")
+            failStart("Could not establish the Xray VPN tunnel. Check the profile and device compatibility.", generation, callback)
         }
     }
 
 
-    private fun stopTunnel() {
-        stopTunnelInternal()
-        publishState("disconnected")
+    private fun stopTunnel(generation: Long, callback: ((Boolean) -> Unit)?) {
+        val stopped = stopTunnelInternal()
+        publishState(if (stopped) "disconnected" else "unknown", generation = generation)
         mainHandler.post {
-            stopForeground(true)
-            stopSelf()
-            disconnectCallback?.invoke()
-            disconnectCallback = null
+            if (probeGeneration.get() == generation) {
+                stopForeground(true)
+                stopSelf()
+            }
+            callback?.invoke(stopped)
         }
     }
 
-    private fun stopTunnelInternal() {
+    // Only the exact current Java owner can mutate process-global libXray.
+    // Managed stop acknowledgement plus running=false is not all-worker join
+    // evidence. It is the conservative boundary of this legacy Java gate.
+    private fun stopTunnelInternal(): Boolean {
         probeSession = null
+        val lease = nativeLease ?: return nativeLifecycleGate.isVacant()
+        if (!nativeLifecycleGate.owns(lease)) return false
+        // Do not protect any further outbound descriptors while retiring.
+        if (activeService === this) activeService = null
+        var stopped = !nativeStarted && !nativeStartAttempted
         if (nativeStarted || nativeStartAttempted) {
             try {
-                val request = """{"apiVersion":3,"method":"stopXray","payload":{}}"""
-                LibXray.invoke(request)
+                val stop = JSONObject(LibXray.invoke("""{"apiVersion":3,"method":"stopXray","payload":{}}"""))
+                val state = JSONObject(LibXray.invoke("""{"apiVersion":3,"method":"getXrayState","payload":{}}"""))
+                stopped = stop.optBoolean("success") && state.optBoolean("success") &&
+                    state.optJSONObject("data")?.opt("running") == false
             } catch (_: Throwable) {
-                // Continue to close Android resources even if Core shutdown reports an error.
+                stopped = false
             }
         }
-        nativeStarted = false
-        nativeStartAttempted = false
+        if (stopped) {
+            nativeStarted = false
+            nativeStartAttempted = false
+        }
+        var cleaned = true
         try {
             LibXray.resetTunFd()
         } catch (_: Throwable) {
-            // Best-effort cleanup of the Go-process environment.
+            cleaned = false
         }
         if (dnsConfigured) {
             try {
                 LibXray.resetDNS()
+                dnsConfigured = false
             } catch (_: Throwable) {
-                // Continue cleanup.
+                cleaned = false
             }
         }
-        dnsConfigured = false
         try {
             vpnInterface?.close()
+            vpnInterface = null
         } catch (_: IOException) {
-            // Descriptor may already be closed by Android.
+            cleaned = false
         }
-        vpnInterface = null
+        if (!nativeLifecycleGate.release(lease, stopped && cleaned)) return false
+        nativeLease = null
+        return true
     }
 
     /**
@@ -277,21 +328,23 @@ class IqTunnelVpnService : VpnService() {
         }
     }
 
-    private fun failStart(safeMessage: String) {
-        publishState("error", safeMessage)
+    private fun failStart(safeMessage: String, generation: Long, callback: ConnectionCallback?) {
+        publishState(if (nativeLifecycleGate.isVacant()) "error" else "unknown", safeMessage, generation)
         mainHandler.post {
-            connectionCallback?.onFailed(safeMessage)
-            connectionCallback = null
-            stopForeground(true)
-            stopSelf()
+            callback?.onFailed(safeMessage)
+            if (probeGeneration.get() == generation) {
+                stopForeground(true)
+                stopSelf()
+            }
         }
     }
 
-    private fun publishState(state: String, message: String? = null) {
+    private fun publishState(state: String, message: String? = null, generation: Long = probeGeneration.get()) {
         val event = mutableMapOf<String, Any>("status" to state)
         if (!message.isNullOrBlank()) event["message"] = message
         mainHandler.post {
-            eventSink?.success(event)
+            if (probeGeneration.get() == generation && latestUiLifecycleGeneration.get() == generation)
+                eventSink?.success(event)
         }
     }
 
@@ -334,19 +387,20 @@ class IqTunnelVpnService : VpnService() {
     }
 
     override fun onRevoke() {
-        probeGeneration.incrementAndGet()
+        probeGeneration.set(nextNativeGeneration.incrementAndGet())
         probeSession = null
-        executor.execute { stopTunnel() }
+        val generation = probeGeneration.get()
+        if (activeService === this) latestUiLifecycleGeneration.set(generation)
+        executor.execute { stopTunnel(generation, null) }
         super.onRevoke()
     }
 
     override fun onDestroy() {
-        probeGeneration.incrementAndGet()
+        probeGeneration.set(nextNativeGeneration.incrementAndGet())
         probeSession = null
         executor.execute {
+            // A stale destroy may not reset another instance's native FD or DNS.
             stopTunnelInternal()
-            if (activeService === this) activeService = null
-            executor.shutdown()
         }
         super.onDestroy()
     }
@@ -369,7 +423,7 @@ class IqTunnelVpnService : VpnService() {
         var connectionCallback: ConnectionCallback? = null
 
         @Volatile
-        var disconnectCallback: (() -> Unit)? = null
+        var disconnectCallback: ((Boolean) -> Unit)? = null
 
         @Volatile
         var eventSink: io.flutter.plugin.common.EventChannel.EventSink? = null
@@ -415,6 +469,10 @@ class IqTunnelVpnService : VpnService() {
             }
         }
 
+        private val nativeLifecycleExecutor = Executors.newSingleThreadExecutor()
+        private val nativeLifecycleGate = NativeLifecycleGate<IqTunnelVpnService>()
+        private val nextNativeGeneration = java.util.concurrent.atomic.AtomicLong(0)
+        private val latestUiLifecycleGeneration = java.util.concurrent.atomic.AtomicLong(0)
         private val dialerControllerRegistered = AtomicBoolean(false)
         private val protectedSocketAttempts = java.util.concurrent.atomic.AtomicLong(0)
         private val protectedSocketFailures = java.util.concurrent.atomic.AtomicLong(0)
