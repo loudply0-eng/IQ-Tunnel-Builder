@@ -224,6 +224,9 @@ class LibXrayVpnEngineAdapter implements VpnEngine {
     try {
       await _client.connect(xrayJson).timeout(timeout);
       final running = await _client.isRunning();
+      if (_status != VpnEngineStatus.connecting && _status != VpnEngineStatus.connected) {
+        throw StateError("VPN start result is no longer current.");
+      }
       if (!running && _status != VpnEngineStatus.connected) {
         throw StateError('The native Xray core did not remain running.');
       }
