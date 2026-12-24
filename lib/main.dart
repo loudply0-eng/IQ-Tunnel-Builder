@@ -1582,7 +1582,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           Text(
                             !engineReady ? 'تهيئة محرك الاتصال...'
                                 : tunnelStatus == VpnEngineStatus.connected
-                                    ? 'محرك VPN يعمل' : 'محرك VPN جاهز',
+                                    ? 'محرك VPN يعمل' : tunnelStatus == VpnEngineStatus.unknown
+                                        ? 'حالة النفق غير مؤكدة' : 'محرك VPN جاهز',
                             style: const TextStyle(fontSize: 18),
                           ),
                           const SizedBox(height: 6),
@@ -1616,7 +1617,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           icon: tunnelBusy
                               ? const SizedBox(width: 18, height: 18,
                                   child: CircularProgressIndicator(strokeWidth: 2))
-                              : Icon(tunnelStatus == VpnEngineStatus.connected
+                              : Icon(tunnelStatus == VpnEngineStatus.connected || tunnelStatus == VpnEngineStatus.unknown
                                   ? Icons.stop_circle_rounded : Icons.power_rounded),
                           label: Text(tunnelBusy ? 'جارٍ تنفيذ الطلب...'
                               : tunnelStatus == VpnEngineStatus.unknown ? 'أعد محاولة قطع الاتصال'
