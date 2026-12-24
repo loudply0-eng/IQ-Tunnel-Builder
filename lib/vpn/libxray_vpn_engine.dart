@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/services.dart';
 import 'dart:math' as math;
 
 import 'libxray_api.dart';
@@ -97,6 +98,9 @@ class LibXrayVpnEngineAdapter implements VpnEngine {
   StreamSubscription<Map<String, Object?>>? _eventSubscription;
   VpnEngineStatus _status = VpnEngineStatus.disconnected;
   String? _lastError;
+  bool routeAppForNextConnection = false;
+  bool _routeAppForSession = false;
+  int _probeGeneration = 0;
 
   @override
   VpnEngineStatus get status => _status;
@@ -207,7 +211,10 @@ class LibXrayVpnEngineAdapter implements VpnEngine {
     Duration timeout = const Duration(seconds: 45),
   }) async {
     final outbounds = await _outboundsFor(payload);
-    final xrayJson = XrayClientConfigBuilder.fromOutbounds(outbounds);
+    final config = jsonDecode(XrayClientConfigBuilder.fromOutbounds(outbounds)) as Map<String, dynamic>;
+    _routeAppForSession = routeAppForNextConnection;
+    config['iqtunnelAndroid'] = {'routeApp': _routeAppForSession};
+    final xrayJson = jsonEncode(config);
     _lastError = null;
     _setStatus(VpnEngineStatus.connecting);
     try {
@@ -224,6 +231,26 @@ class LibXrayVpnEngineAdapter implements VpnEngine {
       _lastError = 'تعذر إنشاء نفق VPN. تحقق من الإذن وملف الاتصال والشبكة.';
       _setStatus(VpnEngineStatus.disconnected, error: _lastError);
       throw StateError(_lastError!);
+    }
+  }
+
+  /// Only Android's verified owner-bound VPN Network supplies this evidence.
+  Future<String> checkConnectivity() async {
+    if (_status != VpnEngineStatus.connected) return 'النفق غير مشغّل.';
+    if (!_routeAppForSession) return 'فعّل مرور التطبيق عبر النفق ثم أعد الاتصال لإجراء الاختبار.';
+    final generation = _probeGeneration;
+    try {
+      final result = await const MethodChannel('iq_tunnel/libxray')
+          .invokeMethod<String>('probeActiveVpn')
+          .timeout(const Duration(seconds: 14));
+      if (_status != VpnEngineStatus.connected || generation != _probeGeneration) {
+        return 'تغيّرت حالة النفق أثناء الفحص؛ أعد المحاولة.';
+      }
+      if (result == 'ok') return 'نجح فحص وصول هذا التطبيق عبر نفق VPN (HTTPS).';
+      if (result == 'failed') return 'ما نجح فحص وصول هذا التطبيق عبر النفق.';
+      return 'ما قدرنا نثبت مسار الفحص داخل النفق؛ ما نستخدم الاتصال العادي.';
+    } catch (_) {
+      return 'فحص الوصول داخل النفق غير متاح على هذا الجهاز.';
     }
   }
 
@@ -296,6 +323,7 @@ class LibXrayVpnEngineAdapter implements VpnEngine {
   }
 
   void _setStatus(VpnEngineStatus value, {String? error}) {
+    if (_status != value) _probeGeneration++;
     _status = value;
     _states.add(VpnEngineState(status: value, error: error ?? _lastError));
   }
