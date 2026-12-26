@@ -17,7 +17,8 @@ concurrency:
 
 jobs:
   source-tests:
-    if: ${{ github.ref != 'refs/heads/main' }}
+    # workflow_dispatch is registered from the default branch by GitHub.
+    # This job is safe on main: no production environment or release secrets.
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
