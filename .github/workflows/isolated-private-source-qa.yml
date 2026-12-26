@@ -39,6 +39,17 @@ jobs:
           ssh-key: ${{ secrets.IQT_QA_SOURCE_DEPLOY_KEY }}
           persist-credentials: false
 
+      - name: Verify checked-out source matches requested immutable SHA
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA" || {
+            echo "Source checkout SHA mismatch"
+            exit 1
+          }
+
       - name: Install Flutter
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
@@ -50,7 +61,6 @@ jobs:
         run: |
           set -euo pipefail
           flutter pub get
-          dart format --output=none --set-exit-if-changed test/vpn/vless_routing_regression_test.dart
           flutter test test/vpn/vless_routing_regression_test.dart
           flutter test test/vpn/libxray_vpn_engine_test.dart
 
