@@ -1,0 +1,61 @@
+name: IQ Tunnel isolated private-source QA
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact 40-character private source commit SHA (never a branch)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iqt-isolated-qa-${{ github.ref }}-${{ inputs.source_sha }}
+  cancel-in-progress: false
+
+jobs:
+  source-tests:
+    if: ${{ github.ref != 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Validate immutable source SHA and dedicated QA credential
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          QA_SOURCE_KEY: ${{ secrets.IQT_QA_SOURCE_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "A full source commit SHA is required"; exit 1; }
+          test -n "$QA_SOURCE_KEY" || { echo "Missing dedicated read-only IQT_QA_SOURCE_DEPLOY_KEY; refusing to use production secrets"; exit 1; }
+
+      - name: Checkout exact private source without persisted credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: loudply0-eng/IQ-Tunnel
+          ref: ${{ inputs.source_sha }}
+          ssh-key: ${{ secrets.IQT_QA_SOURCE_DEPLOY_KEY }}
+          persist-credentials: false
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: '3.50.0'
+          cache: false
+
+      - name: Run source-level QA without signing or publishing
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter pub get
+          dart format --output=none --set-exit-if-changed test/vpn/vless_routing_regression_test.dart
+          flutter test test/vpn/vless_routing_regression_test.dart
+          flutter test test/vpn/libxray_vpn_engine_test.dart
+
+      - name: Summarize QA scope
+        if: always()
+        run: |
+          echo "This workflow only runs Flutter source tests." >> "$GITHUB_STEP_SUMMARY"
+          echo "No APK, Android signing, OTA manifest, production environment, or Oracle publication is used." >> "$GITHUB_STEP_SUMMARY"
