@@ -25,7 +25,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "94d5f4568196bfa14cd61ba7b4372c195ac3a430" || { echo "Source revision changed; update QA pin after review"; exit 1; }
+          test "$(git rev-parse HEAD)" = "9b8502295d3ec377297cf25d5ae873e68c3837dc" || { echo "Source revision changed; update QA pin after review"; exit 1; }
       - name: Checkout trusted public build scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
