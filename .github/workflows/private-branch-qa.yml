@@ -1,6 +1,10 @@
 name: IQ Tunnel Private Branch QA (no production secrets)
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/private-branch-qa.yml'
 
 permissions:
   contents: read
