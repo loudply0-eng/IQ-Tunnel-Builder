@@ -102,6 +102,11 @@ jobs:
           fi
           echo "Verified private source commit $SOURCE_SHA is reachable from main at $MAIN_SHA"
 
+      - name: Assert private source repository is archival-only
+        run: |
+          python3 .github/scripts/verify_private_source_archival_policy.py --self-test
+          python3 .github/scripts/verify_private_source_archival_policy.py --source .iqt-private-source
+
       - name: Populate build workspace from verified private source
         shell: bash
         run: |
