@@ -1,6 +1,10 @@
 name: IQ Tunnel Private Branch QA (no production secrets)
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/private-branch-qa.yml'
 
 permissions:
   contents: read
@@ -37,7 +41,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p .github/scripts
-          for script in configure_android_backup_policy.py verify_android_backup_policy.py; do
+          for script in configure_android_backup_policy.py verify_android_backup_policy.py verify_vault_fail_closed.py; do
             if [ ! -f ".github/scripts/$script" ]; then
               cp ".qa-builder-scripts/.github/scripts/$script" ".github/scripts/$script"
             fi
