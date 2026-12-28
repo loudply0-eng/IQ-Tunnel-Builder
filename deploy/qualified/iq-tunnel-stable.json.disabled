@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "enabled": false,
+  "source_sha": null,
+  "version": null,
+  "build_number": null,
+  "predecessor_sha256": null,
+  "qa_run_id": null,
+  "qa_workflow_blob_sha": null,
+  "owner_acceptance_receipt_sha256": null
+}
