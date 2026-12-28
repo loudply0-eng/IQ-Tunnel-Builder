@@ -1,0 +1,881 @@
+name: IQ Tunnel Qualified Automatic Release (DISABLED DRAFT)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'release-intent/iq-tunnel-stable.json'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: iq-tunnel-public-production-release
+  cancel-in-progress: false
+
+jobs:
+  qualify:
+    if: ${{ false }} # disabled proposal; owner-reviewed activation required
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      enabled: ${{ steps.guard.outputs.enabled }}
+      source_sha: ${{ steps.guard.outputs.source_sha }}
+      version: ${{ steps.guard.outputs.version }}
+      build_number: ${{ steps.guard.outputs.build_number }}
+      predecessor_sha256: ${{ steps.guard.outputs.predecessor_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify qualified exact intent and stable predecessor
+        id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/validate_qualified_release_intent.py
+  release:
+    needs: qualify
+    # Never expose production secrets or publish from a PR/feature branch.
+    if: ${{ false }} # disabled proposal; require needs.qualify.outputs.enabled == 'true' and main
+    environment:
+      name: iq-tunnel-production
+    timeout-minutes: 60
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        name: Checkout public builder workflow
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Validate private source ref and read-only deploy key
+        shell: bash
+        env:
+          SOURCE_REF: ${{ needs.qualify.outputs.source_sha }}
+          SOURCE_DEPLOY_KEY: ${{ secrets.IQT_PROD_SOURCE_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "source_ref must be main or a full 40-character commit SHA."
+            exit 1
+          fi
+          test -n "$SOURCE_DEPLOY_KEY" || {
+            echo "Missing Environment secret IQT_PROD_SOURCE_DEPLOY_KEY."
+            exit 1
+          }
+
+      - name: Checkout exact private source revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: loudply0-eng/IQ-Tunnel
+          ref: ${{ needs.qualify.outputs.source_sha }}
+          ssh-key: ${{ secrets.IQT_PROD_SOURCE_DEPLOY_KEY }}
+          path: .iqt-private-source
+          persist-credentials: false
+
+      - name: Checkout private main history for trust verification
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: loudply0-eng/IQ-Tunnel
+          ref: main
+          ssh-key: ${{ secrets.IQT_PROD_SOURCE_DEPLOY_KEY }}
+          path: .iqt-private-main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify selected source commit belongs to private main history
+        shell: bash
+        run: |
+          set -euo pipefail
+          SOURCE_SHA="$(git -C .iqt-private-source rev-parse HEAD)"
+          MAIN_SHA="$(git -C .iqt-private-main rev-parse HEAD)"
+          if ! git -C .iqt-private-main cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null; then
+            echo "Selected source commit is not present in private main history."
+            exit 1
+          fi
+          if ! git -C .iqt-private-main merge-base --is-ancestor "$SOURCE_SHA" "$MAIN_SHA"; then
+            echo "Selected source commit is not an ancestor of private main."
+            exit 1
+          fi
+          echo "Verified private source commit $SOURCE_SHA is reachable from main at $MAIN_SHA"
+
+      - name: Populate build workspace from verified private source
+        shell: bash
+        run: |
+          set -euo pipefail
+          SOURCE_SHA="$(git -C .iqt-private-source rev-parse HEAD)"
+          # Keep the public builder's Actions workflows and Git metadata, while
+          # every Flutter file, asset, test, plugin and build helper is sourced
+          # from the verified private commit selected above.
+          rsync -a --delete \
+            --exclude='.git/' \
+            --exclude='.github/' \
+            --exclude='release-intent/' \
+            --exclude='.iqt-private-source/' \
+            --exclude='.iqt-private-main/' \
+            .iqt-private-source/ ./
+          rm -rf .iqt-private-source .iqt-private-main
+          echo "Using verified private IQ Tunnel source commit: $SOURCE_SHA"
+          test -s pubspec.yaml
+          test -s lib/main.dart
+          test -s tool/patch_libxray_android.py
+          test -s packages/iqtunnel_xray/pubspec.yaml
+          # Refuse to build from a private source revision that still regenerates
+          # the local vault key when existing encrypted profile data is read.
+          python3 .github/scripts/verify_vault_fail_closed.py
+
+      - name: Free unused runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/system-images /opt/hostedtoolcache/CodeQL /usr/local/share/powershell /opt/ghc
+          df -h /
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: '3.50.0'
+          cache: false
+      - name: Validate required secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.IQT_PROD_ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.IQT_PROD_ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.IQT_PROD_ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.IQT_PROD_ANDROID_KEY_PASSWORD }}
+          ORACLE_SSH_KEY: ${{ secrets.IQT_PROD_ORACLE_SSH_KEY }}
+          ORACLE_HOST: ${{ secrets.IQT_PROD_ORACLE_HOST }}
+          ORACLE_USER: ${{ secrets.IQT_PROD_ORACLE_USER }}
+          ORACLE_KNOWN_HOSTS: ${{ secrets.IQT_PROD_ORACLE_KNOWN_HOSTS }}
+          UPDATE_PRIVATE_KEY_BASE64: ${{ secrets.IQT_PROD_UPDATE_PRIVATE_KEY_BASE64 }}
+          SOURCE_DEPLOY_KEY: ${{ secrets.IQT_PROD_SOURCE_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$ANDROID_KEYSTORE_BASE64" || { echo "Missing ANDROID_KEYSTORE_BASE64"; exit 1; }
+          test -n "$ANDROID_KEYSTORE_PASSWORD" || { echo "Missing ANDROID_KEYSTORE_PASSWORD"; exit 1; }
+          test -n "$ANDROID_KEY_ALIAS" || { echo "Missing ANDROID_KEY_ALIAS"; exit 1; }
+          test -n "$ANDROID_KEY_PASSWORD" || { echo "Missing ANDROID_KEY_PASSWORD"; exit 1; }
+          test -n "$ORACLE_SSH_KEY" || { echo "Missing ORACLE_SSH_KEY"; exit 1; }
+          test -n "$ORACLE_HOST" || { echo "Missing ORACLE_HOST"; exit 1; }
+          test -n "$ORACLE_USER" || { echo "Missing ORACLE_USER"; exit 1; }
+          test -n "$ORACLE_KNOWN_HOSTS" || { echo "Missing ORACLE_KNOWN_HOSTS"; exit 1; }
+          test -n "$UPDATE_PRIVATE_KEY_BASE64" || { echo "Missing UPDATE_PRIVATE_KEY_BASE64"; exit 1; }
+          test -n "$SOURCE_DEPLOY_KEY" || { echo "Missing IQT_PROD_SOURCE_DEPLOY_KEY"; exit 1; }
+
+      - name: Install Go for the pinned libXray build
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.3'
+          cache: false
+      - name: Cache Go modules and build cache for libXray
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ runner.os }}-libxray-v26.11.9-go1.27.3-gomobile-v0.0.0-20261011034528-197770444867
+          restore-keys: |
+            ${{ runner.os }}-libxray-v26.11.9-go1.27.3-
+
+      - name: Build the pinned official libXray Android AAR
+        env:
+          LIBXRAY_GOMOBILE_VERSION: v0.0.0-20261011034528-197770444867
+          LIBXRAY_ANDROID_API: '21'
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s "$GITHUB_WORKSPACE/test/tool" -p "*_test.py" -v
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -1)"
+          test -n "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" "ndk;28.2.13676358"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
+          git init /tmp/libXray
+          git -C /tmp/libXray remote add origin https://github.com/XTLS/libXray.git
+          git -C /tmp/libXray fetch --depth=1 origin 5a0f7d8d1c28b34afb5727b04b26a10f6dbac7e3
+          git -C /tmp/libXray checkout --detach FETCH_HEAD
+          test "$(git -C /tmp/libXray rev-parse HEAD)" = "5a0f7d8d1c28b34afb5727b04b26a10f6dbac7e3"
+          python3 "$GITHUB_WORKSPACE/tool/patch_libxray_android.py" /tmp/libXray
+          cd /tmp/libXray
+          gofmt -w android_wrapper.go xray/xray.go
+          git diff --check
+          python3 build/main.py android
+          test -s libXray.aar
+          python3 "$GITHUB_WORKSPACE/tool/install_libxray_aar.py" \
+            "$PWD/libXray.aar" \
+            "$GITHUB_WORKSPACE/packages/iqtunnel_xray/android"
+          sha256sum "$PWD/libXray.aar"
+          git init /tmp/xray-core-source
+          git -C /tmp/xray-core-source remote add origin https://github.com/XTLS/Xray-core.git
+          git -C /tmp/xray-core-source fetch --depth=1 origin 676eaf66f8f05d4d558ee7a74b4736623d3feeb9
+          git -C /tmp/xray-core-source checkout --detach FETCH_HEAD
+          test "$(git -C /tmp/xray-core-source rev-parse HEAD)" = "676eaf66f8f05d4d558ee7a74b4736623d3feeb9"
+          mkdir -p "$GITHUB_WORKSPACE/build/third-party"
+          git -C /tmp/xray-core-source archive --format=tar --prefix=xray-core-v26.11.9/ HEAD | gzip -n > "$GITHUB_WORKSPACE/build/third-party/xray-core-v26.11.9-source.tar.gz"
+          sha256sum "$GITHUB_WORKSPACE/build/third-party/xray-core-v26.11.9-source.tar.gz" > "$GITHUB_WORKSPACE/build/third-party/xray-core-v26.11.9-source.tar.gz.sha256"
+          test -s "$GITHUB_WORKSPACE/build/third-party/xray-core-v26.11.9-source.tar.gz"
+
+
+      - name: Verify generated libXray Android binding signatures
+        run: |
+          set -euo pipefail
+          LIBXRAY_JAR=packages/iqtunnel_xray/android/libs/libXray.jar
+          test -s "$LIBXRAY_JAR"
+          javap -classpath "$LIBXRAY_JAR" libXray.LibXray > /tmp/libxray-api.txt
+          javap -classpath "$LIBXRAY_JAR" libXray.DialerController > /tmp/libxray-dialer.txt
+          grep -q 'setTunFd(long)' /tmp/libxray-api.txt
+          grep -q 'resetTunFd()' /tmp/libxray-api.txt
+          grep -q 'registerDialerController' /tmp/libxray-api.txt
+          grep -q 'setDNS' /tmp/libxray-api.txt
+          grep -q 'getTrafficStats()' /tmp/libxray-api.txt
+          grep -q 'protectFd(long)' /tmp/libxray-dialer.txt
+
+      - name: Generate Android platform
+        run: |
+          flutter create --platforms=android --project-name iq_tunnel --org com.iqtunnel /tmp/iq_tunnel_scaffold
+          cp -a /tmp/iq_tunnel_scaffold/android ./android
+
+      - name: Configure Android Gradle compatibility
+        run: |
+          set -euo pipefail
+          PROPERTIES=android/gradle.properties
+          touch "$PROPERTIES"
+          if ! grep -q '^android.newDsl=' "$PROPERTIES"; then
+            echo 'android.newDsl=false' >> "$PROPERTIES"
+          fi
+      - name: Set Android compile SDK
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android/app/build.gradle.kts")
+          lines = p.read_text().splitlines()
+          matches = [i for i, line in enumerate(lines) if line.lstrip().startswith("compileSdk =")]
+          if len(matches) != 1:
+              raise SystemExit(f"Expected one compileSdk assignment, found {len(matches)}")
+          index = matches[0]
+          indent = lines[index][:len(lines[index]) - len(lines[index].lstrip())]
+          lines[index] = indent + "compileSdk = 36"
+          p.write_text(chr(10).join(lines) + chr(10))
+          PY
+
+      - name: Apply IQ Tunnel branding
+        run: python3 tool/apply_android_branding.py
+
+      - name: Add APK installer handoff permission
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          s = p.read_text()
+          permission = '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n'
+          if "REQUEST_INSTALL_PACKAGES" not in s:
+              s = s.replace("<application", permission + "    <application", 1)
+          internet_permission = '    <uses-permission android:name="android.permission.INTERNET" />\n'
+          if "android.permission.INTERNET" not in s:
+              s = s.replace("<application", internet_permission + "    <application", 1)
+          # Local OpenWrt LuCI commonly uses HTTP. The app-level OpenWrt
+          # client rejects clear-text URLs outside private/local host ranges.
+          if "android:usesCleartextTraffic=" not in s:
+              s = s.replace("<application", '<application android:usesCleartextTraffic="true"', 1)
+          p.write_text(s)
+          PY
+
+      - name: Configure Android backup policy
+        run: python3 .github/scripts/configure_android_backup_policy.py
+
+      - name: Recheck exact predecessor before original Android signing
+        run: python3 .github/scripts/validate_qualified_release_intent.py stable-only
+
+      - name: Configure permanent Android signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.IQT_PROD_ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.IQT_PROD_ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.IQT_PROD_ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.IQT_PROD_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > android/app/upload-keystore.jks
+          cat > android/key.properties <<EOF
+          storeFile=upload-keystore.jks
+          storePassword=$ANDROID_KEYSTORE_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          keyPassword=$ANDROID_KEY_PASSWORD
+          EOF
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android/app/build.gradle.kts")
+          s = p.read_text()
+          s = "import java.util.Properties\n" + s
+          s = s.replace("android {", """android {
+              val keystoreProperties = Properties()
+              val keystorePropertiesFile = rootProject.file("key.properties")
+              require(keystorePropertiesFile.exists()) { "Release signing properties are missing" }
+              keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
+          """, 1)
+          s = s.replace("    buildTypes {", """    signingConfigs {
+                  create("release") {
+                      storeFile = file(keystoreProperties.getProperty("storeFile"))
+                      storePassword = keystoreProperties.getProperty("storePassword")
+                      keyAlias = keystoreProperties.getProperty("keyAlias")
+                      keyPassword = keystoreProperties.getProperty("keyPassword")
+                  }
+              }
+
+              buildTypes {""", 1)
+          needle = 'signingConfig = signingConfigs.getByName("debug")'
+          if s.count(needle) != 1:
+              raise SystemExit(f"Expected exactly one generated debug signing assignment, found {s.count(needle)}")
+          s = s.replace(needle, 'signingConfig = signingConfigs.getByName("release")', 1)
+          if s.count('signingConfig = signingConfigs.getByName("release")') != 1:
+              raise SystemExit("Release signing assignment was not applied exactly once")
+          p.write_text(s)
+          PY
+          chmod 600 android/key.properties android/app/upload-keystore.jks
+          # The alias is a keystore-local label, not the signing-key identity.
+          # Accept the configured non-empty alias only after keytool proves that
+          # it resolves to a private-key entry with the permanently pinned cert.
+          if ! KEYTOOL_OUTPUT="$(LC_ALL=C keytool -list -v -keystore android/app/upload-keystore.jks -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" 2>&1)"; then
+            echo "Could not open the configured Android keystore entry. Check the keystore password and IQT_PROD_ANDROID_KEY_ALIAS Environment secret."
+            printf '%s\n' "$KEYTOOL_OUTPUT"
+            exit 1
+          fi
+          ENTRY_TYPE="$(printf '%s\n' "$KEYTOOL_OUTPUT" | awk -F': ' '/^Entry type:/{print $2; exit}')"
+          test "$ENTRY_TYPE" = "PrivateKeyEntry" || {
+            echo "Configured Android keystore alias does not identify a private-key entry."
+            exit 1
+          }
+          KEY_CERT_SHA256="$(printf '%s\n' "$KEYTOOL_OUTPUT" | awk -F': ' '/SHA256:/{gsub(":", "", $2); print tolower($2); exit}')"
+          EXPECTED_KEY_CERT_SHA256='cc96499ac23bf3a9101b2a7cc7d19feef852e61a5902860abe15218a8968b017'
+          test "$KEY_CERT_SHA256" = "$EXPECTED_KEY_CERT_SHA256" || {
+            echo "Configured Android keystore certificate does not match the approved IQ Tunnel release key."
+            echo "The configured alias was readable, but its certificate fingerprint is not the pinned release certificate."
+            exit 1
+          }
+
+      - name: Verify update signing key matches app public key
+        env:
+          UPDATE_PRIVATE_KEY_BASE64: ${{ secrets.IQT_PROD_UPDATE_PRIVATE_KEY_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$UPDATE_PRIVATE_KEY_BASE64" | tr -d '[:space:]' | base64 --decode > /tmp/iq-update-private.pem
+          openssl pkey -in /tmp/iq-update-private.pem -pubout -out /tmp/iq-update-public.pem
+          DER_PUBLIC="$(openssl pkey -in /tmp/iq-update-private.pem -pubout -outform DER 2>/dev/null | tail -c 32 | base64 -w0)"
+          EXPECTED_PUBLIC='4eOsYpXniRBp1ZTJjq5c3HbDW8tCvWbv1fr5PLVl+sk='
+          test "$DER_PUBLIC" = "$EXPECTED_PUBLIC" || { echo "Update signing key does not match the app's pinned public key"; exit 1; }
+
+      - name: Resolve dependencies, analyze and test
+        run: |
+          dart pub cache repair
+          flutter pub get --enforce-lockfile
+          flutter analyze --no-fatal-infos
+          flutter test
+
+      - name: Prepare monotonic release version
+        id: release_meta
+        env:
+          UPDATE_MANIFEST_URL: https://mahmoudaljuorany.store/updates/iq-tunnel/manifest.json
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import urllib.error
+          import urllib.request
+
+          pubspec = open("pubspec.yaml", encoding="utf-8").read()
+          match = re.search(r"^version:\s*([0-9.]+)\+([0-9]+)\s*$", pubspec, re.M)
+          if not match:
+              raise SystemExit("pubspec.yaml version must use version+buildNumber")
+          version = match.group(1)
+          source_build = int(match.group(2))
+          request = urllib.request.Request(
+              os.environ["UPDATE_MANIFEST_URL"],
+              headers={"Cache-Control": "no-cache, no-store", "Pragma": "no-cache", "User-Agent": "IQ-Tunnel-Release"},
+          )
+          current_build = 0
+          try:
+              with urllib.request.urlopen(request, timeout=20) as response:
+                  if not response.geturl().startswith("https://"):
+                      raise SystemExit("Published manifest redirected away from HTTPS.")
+                  raw = response.read(64 * 1024 + 1)
+                  if len(raw) > 64 * 1024:
+                      raise SystemExit("Published update manifest exceeds 64 KiB.")
+                  current = json.loads(raw)
+              raw_current_build = current.get("build_number")
+              # bool is a subclass of int in Python; require an actual JSON integer.
+              if type(raw_current_build) is not int or raw_current_build < 0:
+                  raise SystemExit("Published build number must be a non-negative integer.")
+              current_build = raw_current_build
+          except urllib.error.HTTPError as error:
+              if error.code != 404 or not error.geturl().startswith("https://"):
+                  raise
+          build_number = max(source_build, current_build + 1)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write("version=" + version + "\n")
+              output.write("build_number=" + str(build_number) + "\n")
+          print("Prepared release version " + version + "+" + str(build_number))
+          PY
+
+      - name: Verify planned build version equals reviewed source and exact intent
+        env:
+          ACTUAL_VERSION: ${{ steps.release_meta.outputs.version }}
+          ACTUAL_BUILD: ${{ steps.release_meta.outputs.build_number }}
+          EXPECTED_VERSION: ${{ needs.qualify.outputs.version }}
+          EXPECTED_BUILD: ${{ needs.qualify.outputs.build_number }}
+        run: |
+          set -euo pipefail
+          test "$ACTUAL_VERSION" = "$EXPECTED_VERSION"
+          test "$ACTUAL_BUILD" = "$EXPECTED_BUILD"
+          grep -Fx "version: $EXPECTED_VERSION+$EXPECTED_BUILD" pubspec.yaml
+          python3 .github/scripts/validate_qualified_release_intent.py stable-only
+      - name: Build signed APK
+        env:
+          UPDATE_MANIFEST_URL: https://mahmoudaljuorany.store/updates/iq-tunnel/manifest.json
+          UPDATE_PUBLIC_KEY: 4eOsYpXniRBp1ZTJjq5c3HbDW8tCvWbv1fr5PLVl+sk=
+        run: flutter build apk --release --build-number="${{ steps.release_meta.outputs.build_number }}" --dart-define=UPDATE_MANIFEST_URL="$UPDATE_MANIFEST_URL" --dart-define=UPDATE_PUBLIC_KEY="$UPDATE_PUBLIC_KEY"
+
+      - name: Verify libXray JNI methods survived the release shrinker
+        run: python3 tool/verify_libxray_jni_dex.py build/app/outputs/flutter-apk/app-release.apk
+
+      - name: Verify packaged Android backup policy with AAPT2
+        run: |
+          set -euo pipefail
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          AAPT2="$(find "$ANDROID_HOME/build-tools" -type f -name aapt2 | sort -V | tail -1)"
+          test -n "$AAPT2" || { echo "Android Build Tools aapt2 is required for the release backup gate."; exit 1; }
+          python3 .github/scripts/verify_android_backup_policy.py \
+            --apk "$APK" \
+            --aapt2 "$AAPT2" \
+            --evidence-dir build/android-backup-policy-evidence \
+            --expect-not-debuggable
+
+      - name: Ensure release build number advances the published manifest
+        env:
+          UPDATE_MANIFEST_URL: https://mahmoudaljuorany.store/updates/iq-tunnel/manifest.json
+          NEW_BUILD_NUMBER: ${{ steps.release_meta.outputs.build_number }}
+        run: |
+          python3 - <<'PY'
+          import base64
+          import json
+          import os
+          import subprocess
+          import tempfile
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          url = os.environ["UPDATE_MANIFEST_URL"]
+          request = urllib.request.Request(
+              url,
+              headers={
+              "Cache-Control": "no-cache",
+              "Pragma": "no-cache",
+              "User-Agent": "IQ-Tunnel-Updater",
+          },
+          )
+          try:
+              with urllib.request.urlopen(request, timeout=20) as response:
+                  final_url = response.geturl()
+                  if not final_url.startswith("https://"):
+                      raise SystemExit("Published update manifest redirected away from HTTPS.")
+                  manifest_bytes = response.read(64 * 1024 + 1)
+                  if len(manifest_bytes) > 64 * 1024:
+                      raise SystemExit("Published update manifest exceeds the 64 KiB limit.")
+                  current = json.loads(manifest_bytes)
+          except urllib.error.HTTPError as error:
+              if error.code == 404 and error.geturl().startswith("https://"):
+                  print("No published manifest exists; allowing the first signed release.")
+                  current = None
+              else:
+                  raise
+          except Exception as error:
+              raise SystemExit("Could not verify the published update manifest: " + str(error))
+
+          new_build = int(os.environ["NEW_BUILD_NUMBER"])
+          if current is not None:
+              try:
+                  version = current["version"]
+                  raw_current_build = current["build_number"]
+                  # Reject floats and booleans instead of silently truncating/coercing them.
+                  if type(raw_current_build) is not int or raw_current_build < 0:
+                      raise ValueError("build_number must be a non-negative JSON integer")
+                  current_build = raw_current_build
+                  download_url = current["download_url"]
+                  sha256 = str(current["sha256"]).lower()
+                  notes = current.get("notes", "")
+                  signature = base64.b64decode(current["signature"], validate=True)
+              except Exception as error:
+                  raise SystemExit("Published update manifest has missing or invalid fields.") from error
+
+              if not isinstance(version, str) or not version:
+                  raise SystemExit("Published manifest version is invalid.")
+              if not isinstance(download_url, str) or urllib.parse.urlparse(download_url).scheme != "https":
+                  raise SystemExit("Published manifest APK URL must use HTTPS.")
+              if not isinstance(notes, str) or len(signature) != 64:
+                  raise SystemExit("Published manifest signature or release notes are invalid.")
+              if len(sha256) != 64 or any(ch not in "0123456789abcdef" for ch in sha256):
+                  raise SystemExit("Published manifest SHA-256 digest is invalid.")
+
+              signed_payload = {
+                  "version": version,
+                  "build_number": current_build,
+                  "download_url": download_url,
+                  "sha256": sha256,
+                  "notes": notes,
+              }
+              payload_bytes = json.dumps(
+                  signed_payload, ensure_ascii=False, separators=(",", ":")
+              ).encode("utf-8")
+
+              with tempfile.NamedTemporaryFile(delete=False) as payload_file:
+                  payload_file.write(payload_bytes)
+                  payload_path = payload_file.name
+              with tempfile.NamedTemporaryFile(delete=False) as signature_file:
+                  signature_file.write(signature)
+                  signature_path = signature_file.name
+              try:
+                  subprocess.run(
+                      [
+                          "openssl", "pkeyutl", "-verify", "-rawin", "-pubin",
+                          "-inkey", "/tmp/iq-update-public.pem",
+                          "-sigfile", signature_path, "-in", payload_path,
+                      ],
+                      check=True,
+                      stdout=subprocess.DEVNULL,
+                      stderr=subprocess.PIPE,
+                  )
+              except subprocess.CalledProcessError as error:
+                  raise SystemExit("Published update manifest has an invalid Ed25519 signature.") from error
+              finally:
+                  os.unlink(payload_path)
+                  os.unlink(signature_path)
+
+              if new_build <= current_build:
+                  raise SystemExit(
+                      f"Release build number {new_build} must be greater than the published "
+                      f"build number {current_build}."
+                  )
+          PY
+
+      - name: Verify Android package identity
+        env:
+          EXPECTED_VERSION: ${{ steps.release_meta.outputs.version }}
+          EXPECTED_BUILD_NUMBER: ${{ steps.release_meta.outputs.build_number }}
+        run: |
+          set -euo pipefail
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)"
+          test -n "$AAPT"
+          BADGING="$("$AAPT" dump badging "$APK")"
+          printf '%s\n' "$BADGING" | grep -Fq "package: name='com.iqtunnel.iq_tunnel'" || {
+            echo "Release APK applicationId does not match the package identity established by the reviewed CI APK."
+            exit 1
+          }
+          printf '%s\n' "$BADGING" | grep -Fq "versionName='$EXPECTED_VERSION'" || {
+            echo "Release APK versionName does not match release metadata."
+            exit 1
+          }
+          printf '%s\n' "$BADGING" | grep -Fq "versionCode='$EXPECTED_BUILD_NUMBER'" || {
+            echo "Release APK versionCode does not match the monotonic build number."
+            exit 1
+          }
+
+      - name: Verify Android APK signature
+        run: |
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          SIGNER_OUTPUT="$("$APKSIGNER" verify --print-certs "$APK")"
+          SIGNER_SHA256="$(printf '%s\n' "$SIGNER_OUTPUT" | python3 -c 'import re,sys; s=sys.stdin.read(); m=re.search(r"certificate SHA-256 digest:\s*([0-9a-fA-F]{64})", s, re.I); print(m.group(1).lower() if m else "")')"
+          EXPECTED_SIGNER_SHA256='cc96499ac23bf3a9101b2a7cc7d19feef852e61a5902860abe15218a8968b017'
+          if [[ -z "$SIGNER_SHA256" ]]; then
+            echo "Could not extract the APK signer certificate SHA-256 digest."
+            exit 1
+          fi
+          if [[ "$SIGNER_SHA256" != "$EXPECTED_SIGNER_SHA256" ]]; then
+            echo "APK signer certificate does not match the approved permanent IQ Tunnel key."
+            echo "Observed signer SHA-256: $SIGNER_SHA256"
+            exit 1
+          fi
+          echo "APK signer certificate matches the approved permanent IQ Tunnel key."
+
+      - name: Publish APK and signed manifest to Oracle over restricted SFTP
+        env:
+          ORACLE_SSH_KEY: ${{ secrets.IQT_PROD_ORACLE_SSH_KEY }}
+          ORACLE_HOST: ${{ secrets.IQT_PROD_ORACLE_HOST }}
+          ORACLE_USER: ${{ secrets.IQT_PROD_ORACLE_USER }}
+          ORACLE_KNOWN_HOSTS: ${{ secrets.IQT_PROD_ORACLE_KNOWN_HOSTS }}
+          UPDATE_PRIVATE_KEY_BASE64: ${{ secrets.IQT_PROD_UPDATE_PRIVATE_KEY_BASE64 }}
+          VERSION: ${{ steps.release_meta.outputs.version }}
+          BUILD_NUMBER: ${{ steps.release_meta.outputs.build_number }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p ~/.ssh
+          python3 - <<'PY'
+          import base64, os, re
+          host = os.environ["ORACLE_HOST"].strip()
+          user = os.environ["ORACLE_USER"].strip()
+          version = os.environ["VERSION"].strip()
+          build = os.environ["BUILD_NUMBER"].strip()
+          if not re.fullmatch(r"[A-Za-z0-9.-]+", host):
+              raise SystemExit("ORACLE_HOST contains unsafe characters.")
+          if user != "iqt-deploy":
+              raise SystemExit("ORACLE_USER must be the dedicated SFTP-only iqt-deploy account.")
+          if not re.fullmatch(r"[0-9A-Za-z.+-]+", version):
+              raise SystemExit("VERSION contains unsafe characters.")
+          if not re.fullmatch(r"[0-9]+", build):
+              raise SystemExit("BUILD_NUMBER must be numeric.")
+          value = os.environ["ORACLE_SSH_KEY"].replace("\r", "").strip()
+          data = value.encode() if "-----BEGIN " in value else base64.b64decode("".join(value.split()), validate=True)
+          with open(os.path.expanduser("~/.ssh/id_ed25519"), "wb") as f:
+              f.write(data.rstrip() + bytes([10]))
+          known = os.environ["ORACLE_KNOWN_HOSTS"].strip() + "\n"
+          if not known.strip():
+              raise SystemExit("ORACLE_KNOWN_HOSTS is empty.")
+          with open(os.path.expanduser("~/.ssh/known_hosts"), "w") as f:
+              f.write(known)
+          PY
+          chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
+          ssh-keygen -y -f ~/.ssh/id_ed25519 >/dev/null
+
+          # The forced SFTP start directory is /incoming inside this account's
+          # chroot (/var/www/ota-jail/iqt-jail). Keep paths relative to that
+          # existing writable directory, which is the isolated IQ Tunnel publish tree.
+          # The OpenSSH batch command is "rename", not "posix-rename"; the client
+          # automatically sends the POSIX extension when the server supports it.
+          PUBLISH_DIR="."
+          # Serialize with the existing manual publisher using the same workflow concurrency group.
+          python3 .github/scripts/validate_qualified_release_intent.py stable-only
+          curl --fail --silent --show-error --proto '=https' --max-time 25 -H 'Cache-Control: no-cache, no-store' "https://mahmoudaljuorany.store/updates/iq-tunnel/manifest.json" -o /tmp/iqt-approved-predecessor.json
+          EXPECTED_PREDECESSOR="${{ needs.qualify.outputs.predecessor_sha256 }}"
+          printf '%s  %s\n' "$EXPECTED_PREDECESSOR" /tmp/iqt-approved-predecessor.json | sha256sum -c -
+          APK_HTTP_STATUS="$(curl --silent --show-error --proto '=https' --max-time 25 -o /dev/null -w '%{http_code}' -I "https://mahmoudaljuorany.store/updates/iq-tunnel/iq-tunnel-$VERSION-$BUILD_NUMBER.apk")"
+          test "$APK_HTTP_STATUS" = 404 || { echo 'HELD: candidate version URL already exists or cannot be verified absent'; exit 1; }
+          PROBE_SOURCE="$PUBLISH_DIR/.iqt-$GITHUB_RUN_ID.rename-source.tmp"
+          PROBE_TARGET="$PUBLISH_DIR/.iqt-$GITHUB_RUN_ID.rename-target.tmp"
+          : > /tmp/iqt-sftp-rename-probe-source
+          : > /tmp/iqt-sftp-rename-probe-target
+          cleanup_sftp_probe() {
+            sftp -b - \
+              -i ~/.ssh/id_ed25519 \
+              -oBatchMode=yes \
+              -oStrictHostKeyChecking=yes \
+              -oUserKnownHostsFile="$HOME/.ssh/known_hosts" \
+              -oIdentitiesOnly=yes \
+              "$ORACLE_USER@$ORACLE_HOST" >/dev/null 2>&1 <<SFTP_CLEANUP || true
+          -rm $PROBE_SOURCE
+          -rm $PROBE_TARGET
+          -rm $PUBLISH_DIR/.iqt-$GITHUB_RUN_ID.apk.tmp
+          -rm $PUBLISH_DIR/.iqt-$GITHUB_RUN_ID.xray.tmp
+          -rm $PUBLISH_DIR/.iqt-$GITHUB_RUN_ID.sha256.tmp
+          -rm $PUBLISH_DIR/.manifest-$GITHUB_RUN_ID.tmp
+          SFTP_CLEANUP
+            rm -f /tmp/iqt-sftp-rename-probe-source /tmp/iqt-sftp-rename-probe-target
+          }
+          trap cleanup_sftp_probe EXIT
+
+          if ! sftp -vv -b - \
+            -i ~/.ssh/id_ed25519 \
+            -oBatchMode=yes \
+            -oStrictHostKeyChecking=yes \
+            -oUserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            -oIdentitiesOnly=yes \
+            "$ORACLE_USER@$ORACLE_HOST" > /tmp/iqt-sftp-capabilities.log 2>&1 <<SFTP_PROBE
+          pwd
+          ls -l /
+          cd $PUBLISH_DIR
+          pwd
+          put /tmp/iqt-sftp-rename-probe-source $PROBE_SOURCE
+          put /tmp/iqt-sftp-rename-probe-target $PROBE_TARGET
+          rename $PROBE_SOURCE $PROBE_TARGET
+          rm $PROBE_TARGET
+          SFTP_PROBE
+          then
+            echo "::error::SFTP preflight connection or rename probe failed."
+            cat /tmp/iqt-sftp-capabilities.log
+            exit 1
+          fi
+          echo "SFTP preflight connection and rename probe completed."
+          grep -Fq 'Remote working directory: /incoming' /tmp/iqt-sftp-capabilities.log || {
+            echo "SFTP account did not start in its configured IQ Tunnel incoming directory; refusing to publish."
+            exit 1
+          }
+          grep -Fq 'sftp> cd .' /tmp/iqt-sftp-capabilities.log || {
+            echo "SFTP client could not confirm the configured incoming directory; refusing to publish."
+            exit 1
+          }
+          grep -Fq 'Sending SSH2_FXP_EXTENDED(posix-rename@openssh.com)' /tmp/iqt-sftp-capabilities.log || {
+            echo "OpenSSH did not perform POSIX replacement during the SFTP preflight; refusing to publish."
+            echo "--- SFTP preflight diagnostics ---"
+            cat /tmp/iqt-sftp-capabilities.log
+            exit 1
+          }
+          echo "SFTP preflight passed: configured /incoming directory and POSIX rename verified."
+
+          printf '%s' "$UPDATE_PRIVATE_KEY_BASE64" | tr -d '[:space:]' | base64 --decode > /tmp/iq-update-private.pem
+          python3 - <<'PY'
+          import base64, hashlib, json, os
+          apk = "build/app/outputs/flutter-apk/app-release.apk"
+          with open(apk, "rb") as f:
+              digest = hashlib.sha256(f.read()).hexdigest()
+          with open("/tmp/iq-update-apk.sha256", "w", encoding="ascii") as f:
+              f.write(digest)
+          manifest = {
+              "version": os.environ["VERSION"],
+              "build_number": int(os.environ["BUILD_NUMBER"]),
+              "download_url": "https://mahmoudaljuorany.store/updates/iq-tunnel/iq-tunnel-" + os.environ["VERSION"] + "-" + os.environ["BUILD_NUMBER"] + ".apk",
+              "sha256": digest,
+              "notes": "تحديثات وتحسينات وإصلاحات لهذا الإصدار."
+          }
+          payload = json.dumps(manifest, ensure_ascii=False, separators=(",", ":")).encode()
+          open("/tmp/iq-update-payload.json", "wb").write(payload)
+          with open("/tmp/iq-update-manifest-base.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, ensure_ascii=False, separators=(",", ":"))
+          PY
+          openssl pkeyutl -sign -rawin -inkey /tmp/iq-update-private.pem -in /tmp/iq-update-payload.json -out /tmp/iq-update-signature.bin
+          test "$(wc -c < /tmp/iq-update-signature.bin)" -eq 64
+          openssl pkeyutl -verify -rawin -pubin -inkey /tmp/iq-update-public.pem -sigfile /tmp/iq-update-signature.bin -in /tmp/iq-update-payload.json
+          python3 - <<'PY'
+          import base64, json
+          with open("/tmp/iq-update-manifest-base.json", encoding="utf-8") as f:
+              manifest = json.load(f)
+          with open("/tmp/iq-update-signature.bin", "rb") as f:
+              manifest["signature"] = base64.b64encode(f.read()).decode()
+          with open("/tmp/iq-update-manifest.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, ensure_ascii=False, separators=(",", ":"))
+          PY
+
+          if ! sftp -b - \
+            -i ~/.ssh/id_ed25519 \
+            -oBatchMode=yes \
+            -oStrictHostKeyChecking=yes \
+            -oUserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            -oIdentitiesOnly=yes \
+            "$ORACLE_USER@$ORACLE_HOST" > /tmp/iqt-sftp-release-upload.log 2>&1 <<SFTP_BATCH
+          put build/app/outputs/flutter-apk/app-release.apk $PUBLISH_DIR/.iqt-$GITHUB_RUN_ID.apk.tmp
+          rename $PUBLISH_DIR/.iqt-$GITHUB_RUN_ID.apk.tmp $PUBLISH_DIR/iq-tunnel-$VERSION-$BUILD_NUMBER.apk
+          put build/third-party/xray-core-v26.11.9-source.tar.gz $PUBLISH_DIR/.iqt-$GITHUB_RUN_ID.xray.tmp
+          rename $PUBLISH_DIR/.iqt-$GITHUB_RUN_ID.xray.tmp $PUBLISH_DIR/xray-core-v26.11.9-source.tar.gz
+          put build/third-party/xray-core-v26.11.9-source.tar.gz.sha256 $PUBLISH_DIR/.iqt-$GITHUB_RUN_ID.sha256.tmp
+          rename $PUBLISH_DIR/.iqt-$GITHUB_RUN_ID.sha256.tmp $PUBLISH_DIR/xray-core-v26.11.9-source.tar.gz.sha256
+          SFTP_BATCH
+          then
+            echo "::error::SFTP upload of the signed APK or Xray source archive failed."
+            cat /tmp/iqt-sftp-release-upload.log
+            exit 1
+          fi
+          echo "SFTP upload completed for the signed APK and Xray source archive."
+          PUBLIC_BASE="https://mahmoudaljuorany.store/updates/iq-tunnel"
+          APK_URL="$PUBLIC_BASE/iq-tunnel-$VERSION-$BUILD_NUMBER.apk"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 60 -D /tmp/iq-update-apk-headers.txt "$APK_URL" -o /tmp/iq-update-apk-published.apk
+          echo "Public APK URL downloaded successfully; checking HTTP headers and content length."
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          raw = Path("/tmp/iq-update-apk-headers.txt").read_text(encoding="iso-8859-1")
+          blocks = re.split(r"\r?\n\r?\n", raw.strip())
+          final = next((block for block in reversed(blocks) if block.startswith("HTTP/")), "")
+          if not final:
+              raise SystemExit("Could not determine final APK HTTP response headers.")
+          lines = final.splitlines()
+          if not re.match(r"^HTTP/\S+ 200(?:\s|$)", lines[0]):
+              raise SystemExit("Published APK endpoint did not return HTTP 200.")
+          lengths = [line.split(":", 1)[1].strip() for line in lines[1:] if line.lower().startswith("content-length:")]
+          if len(lengths) != 1 or not lengths[0].isdigit() or int(lengths[0]) <= 0:
+              raise SystemExit("Published APK endpoint must provide one positive Content-Length.")
+          actual_size = Path("/tmp/iq-update-apk-published.apk").stat().st_size
+          if int(lengths[0]) != actual_size:
+              raise SystemExit(
+                  f"Published APK Content-Length ({lengths[0]}) does not match downloaded size ({actual_size})."
+              )
+          print(f"Verified positive APK Content-Length: {actual_size} bytes")
+          PY
+          EXPECTED_APK_SHA256="$(cat /tmp/iq-update-apk.sha256)"
+          ACTUAL_APK_SHA256="$(sha256sum /tmp/iq-update-apk-published.apk | awk '{print $1}')"
+          test "$ACTUAL_APK_SHA256" = "$EXPECTED_APK_SHA256" || {
+            echo "Published APK SHA-256 does not match the locally built APK."
+            exit 1
+          }
+          echo "Published APK Content-Length and SHA-256 verified."
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 300 "$PUBLIC_BASE/xray-core-v26.11.9-source.tar.gz" -o /tmp/iq-xray-core-published.tar.gz
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 60 -H 'Cache-Control: no-cache, no-store' "$PUBLIC_BASE/xray-core-v26.11.9-source.tar.gz.sha256" -o /tmp/iq-xray-core-published.tar.gz.sha256
+          python3 - <<'PY'
+          import hashlib
+          import re
+          from pathlib import Path
+
+          local_sidecar = Path("build/third-party/xray-core-v26.11.9-source.tar.gz.sha256")
+          published_sidecar = Path("/tmp/iq-xray-core-published.tar.gz.sha256")
+          published_archive = Path("/tmp/iq-xray-core-published.tar.gz")
+
+          def read_digest(path: Path) -> str:
+              lines = path.read_text(encoding="ascii").splitlines()
+              if len(lines) != 1:
+                  raise SystemExit(f"Checksum sidecar must contain exactly one line: {path}")
+              fields = lines[0].split()
+              if not fields or not re.fullmatch(r"[0-9a-f]{64}", fields[0]):
+                  raise SystemExit(f"Checksum sidecar contains an invalid SHA-256: {path}")
+              return fields[0]
+
+          expected = read_digest(local_sidecar)
+          served = read_digest(published_sidecar)
+          if served != expected:
+              raise SystemExit("Published Xray SHA-256 sidecar does not match the local release sidecar.")
+
+          digest = hashlib.sha256()
+          with published_archive.open("rb") as stream:
+              while True:
+                  chunk = stream.read(1024 * 1024)
+                  if not chunk:
+                      break
+                  digest.update(chunk)
+          actual = digest.hexdigest()
+          if actual != expected:
+              raise SystemExit("Published Xray source archive SHA-256 does not match the locally built archive.")
+          print(f"Verified published Xray source archive SHA-256: {actual}")
+          PY
+          echo "Published Xray source archive and SHA-256 verified."
+          # Keep the old manifest live until the new APK is publicly served
+          # with the expected positive Content-Length and matching SHA-256.
+          # Publishing the signed manifest is the final activation step.
+          python3 .github/scripts/validate_qualified_release_intent.py stable-only
+          # Preserve the exact signed predecessor using a unique run+digest backup path.
+          printf '%s  %s\n' "$EXPECTED_PREDECESSOR" /tmp/iqt-approved-predecessor.json | sha256sum -c -
+          if ! sftp -b - \
+            -i ~/.ssh/id_ed25519 \
+            -oBatchMode=yes \
+            -oStrictHostKeyChecking=yes \
+            -oUserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            -oIdentitiesOnly=yes \
+            "$ORACLE_USER@$ORACLE_HOST" >/tmp/iqt-sftp-predecessor.log 2>&1 <<SFTP_BACKUP
+          put /tmp/iqt-approved-predecessor.json $PUBLISH_DIR/.iqt-previous-$GITHUB_RUN_ID-$EXPECTED_PREDECESSOR.json
+          get $PUBLISH_DIR/.iqt-previous-$GITHUB_RUN_ID-$EXPECTED_PREDECESSOR.json /tmp/iqt-predecessor-readback.json
+          SFTP_BACKUP
+          then echo "HELD: predecessor backup failed"; exit 1; fi
+          cmp --silent /tmp/iqt-approved-predecessor.json /tmp/iqt-predecessor-readback.json
+          python3 .github/scripts/validate_qualified_release_intent.py stable-only
+          if ! sftp -b - \
+            -i ~/.ssh/id_ed25519 \
+            -oBatchMode=yes \
+            -oStrictHostKeyChecking=yes \
+            -oUserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            -oIdentitiesOnly=yes \
+            "$ORACLE_USER@$ORACLE_HOST" > /tmp/iqt-sftp-manifest-upload.log 2>&1 <<SFTP_MANIFEST
+          put /tmp/iq-update-manifest.json $PUBLISH_DIR/.manifest-$GITHUB_RUN_ID.tmp
+          chmod 640 $PUBLISH_DIR/.manifest-$GITHUB_RUN_ID.tmp
+          rename $PUBLISH_DIR/.manifest-$GITHUB_RUN_ID.tmp $PUBLISH_DIR/manifest.json
+          SFTP_MANIFEST
+          then
+            echo "::error::SFTP upload of the signed update manifest failed."
+            cat /tmp/iqt-sftp-manifest-upload.log
+            exit 1
+          fi
+          echo "Signed update manifest uploaded; verifying the public HTTPS copy."
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 60 -H 'Cache-Control: no-cache, no-store' -H 'Pragma: no-cache' "$PUBLIC_BASE/manifest.json" -o /tmp/iq-update-manifest-published.json
+          cmp --silent /tmp/iq-update-manifest.json /tmp/iq-update-manifest-published.json
+
+      - name: Remove signing material
+        if: always()
+        run: rm -f android/key.properties android/app/upload-keystore.jks ~/.ssh/id_ed25519 /tmp/iq-update-private.pem /tmp/iq-update-public.pem /tmp/iq-update-payload.json /tmp/iq-update-manifest-base.json /tmp/iq-update-signature.bin /tmp/iq-update-manifest.json /tmp/iq-update-apk.sha256 /tmp/iq-update-apk-published.apk /tmp/iq-update-apk-headers.txt /tmp/iq-xray-core-published.tar.gz /tmp/iq-xray-core-published.tar.gz.sha256 /tmp/iqt-sftp-capabilities.log /tmp/iqt-approved-predecessor.json /tmp/iqt-predecessor-readback.json /tmp/iqt-sftp-predecessor.log
