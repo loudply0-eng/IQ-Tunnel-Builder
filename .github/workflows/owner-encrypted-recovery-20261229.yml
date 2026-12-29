@@ -1,0 +1,140 @@
+name: Owner-approved encrypted signing recovery (one-time)
+on:
+  workflow_dispatch:
+    inputs:
+      authorization:
+        description: "Owner-approved recovery only; no application release"
+        required: true
+        type: choice
+        options:
+          - OWNER_RECOVERY_2026_12_29
+permissions: {}
+concurrency:
+  group: owner-recovery-one-time
+  cancel-in-progress: false
+jobs:
+  escrow:
+    if: ${{ github.repository_id == '1466202773' && github.repository_owner_id == '277810005' && github.actor_id == '277810005' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1 && inputs.authorization == 'OWNER_RECOVERY_2026_12_29' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: iq-tunnel-production
+    steps:
+      - name: Recovery authorization time window
+        shell: bash
+        run: |
+          test "$(date -u +%s)" -lt "$(date -u -d '2026-12-31 00:00:00' +%s)"
+      - name: Verify original identity and seal owner backup
+        shell: bash
+        env:
+          RECOVERY_CONFIG: '{"project":"iq-tunnel","repo_id":1466202773,"apk":"cc96499ac23bf3a9101b2a7cc7d19feef852e61a5902860abe15218a8968b017","ota":"89049f0d1f8fce7af45fdd7bd91b33a8f9454dd14bfd493148d552577176388b","ota_b64":true,"ota_ed":true,"recipient":"e419229a6cb75aa1776465e868036269f223a5861956eda5689fbddc7d4d9e02"}'
+          RECOVERY_RECIPIENT_CERT_B64: 'LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUVBakNDQW1xZ0F3SUJBZ0lVVWw3eHhMT1BaQXdKZnRJNHhCbG5Jc3pEdXhNd0RRWUpLb1pJaHZjTkFRRUwKQlFBd0lURWZNQjBHQTFVRUF3d1dUWGtnUVhCd0lFSmhZMnQxY0NCU1pXTnZkbVZ5ZVRBZUZ3MHlOakV5TVRRdwpOekUyTVROYUZ3MHpOakV5TVRFd056RTJNVE5hTUNFeEh6QWRCZ05WQkFNTUZrMTVJRUZ3Y0NCQ1lXTnJkWEFnClVtVmpiM1psY25rd2dnR2lNQTBHQ1NxR1NJYjNEUUVCQVFVQUE0SUJqd0F3Z2dHS0FvSUJnUUMvZThxZzFjYmwKaWtsMDRCODZOREZCbHM4YTJnSHh1bG5HalNFMnRUV3lOZmJwZFFTRUVNdDAyRDNuRUF4bFdoUW5YTTloblNOdgoyTk1kcTRBbGdxYkV3L2hTMm1zTzhZQ21oTm1VcmVoT0d4Mzc3MVNzUE1BMGl6SkJvVGptcFc1T2tGTGVOQWY0CitpMXhWbnN4TGRqNGhvY3kxdkZrSkN4dlJSOW1lTjVyZUs2bEtRNGFKemRxWVhiTTN1bXV6ZUt0WXZPZXZOajIKaWljcVA5ZDRkbDh4SGZodEVLOUoxMVRLRXFVSWR5NHZmR0FxSUJkNlBoZEJXVTl4OEY4N3UxR2ZZMldPNVpEVgpiNmJWY1BKRmU2Rm95Vzh2cTNqYlhOQzZ1bzZyWklKbUdVRUZ2Nnl4TDY2aU43ckp3YjVpbUwwK3JsZzNBenk4CkUyOUdBSTA0SmVuQ09mYUpUY2R3aFd2V2RDaVFtNE8wZXVHblNxYUNrT1lSOWthTG9xaHFnWWlaNGlYdXNpWEkKUUUvWUlzN0wvSERwZUxxc3ZJUFI0aHVkeU5oSVF6T2hRcFVhQmZwMFRiZnRvZ2NZUjEvcFo5TmViNjhMendhKwo0dkczYjlrOEp2d2JxOWU4SXI2aUMyL21YODQ4Y1ZtQVZUVGlWaE5lS3FNMHlwcGJBQUF2a1dFQ0F3RUFBYU15Ck1EQXdIUVlEVlIwT0JCWUVGUDdvT3NybksxQzFMWnhteEkxZTMrWHBUTEhFTUE4R0ExVWRFd0VCL3dRRk1BTUIKQWY4d0RRWUpLb1pJaHZjTkFRRUxCUUFEZ2dHQkFGTDlONUZPd1A2QVZGWVE2bEdHQmdMbi9NbkRNNkZkRElkbgpoTm5QM2NCdVQ4VWs2NSs2bVNDUHZxOW9lMkIxQWR5VlRMNFNEZmhTdmwyM1NYU1NhMXVQdTRRRjhVSFFwNXhxCkQvZHNvSXhPSlJKdDdFUFRoUGdpRVVUVEVJS0RGV0p0U2VDV2xQZy9GL1hLTjlQN2cvY2xsSFNpZzRWSTZIMngKcmxnczBxK2FKaXVEVVFnaW5xeGhNNzN3T2hrWFNSUUQ2VGJSMDJZMTl4UzZOaUhXeFBUNXZJRnU4TzVFL1ZVVgphUnk0KzRzNTRLay84L2hDRHdMeEd2clFTa0hiTjc2UUVQTVVjZm5CV3hHV3lTQTdWWFRLU0tTcUp2ZVRsL0IvCkZVZ1FNOHg0RUQzMjVaYUF3T2d2OWN0djJwRS82YU0ycDl0WjdVcXJzUmVsNzNZMjlWM2lkd0pJOTJpa214L0sKYmdWSVc2ZUtUakFHWjBNRDlvdXV3VkN0K0lEbjVGbTlOcmpnMHBiZ1pzZFBFTUcydkJnY3RvRFlFdmd3MzljZQpHV2F0cWN5eVFXTVd0WTlLZzRkOTB2L1hsMjVwdlpBdGt0bDhxVVBrdnhlUDZiMmJnRGwrOWZMNXluL3hnQ2xPCml2YUlLblczVElTbEtlZW41bU5OZkc4WGpIcTRMQT09Ci0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0K'
+          RECOVERY_OUT: ${{ runner.temp }}/owner-recovery-sealed
+          RECOVERY_JKS_B64: ${{ secrets.IQT_PROD_ANDROID_KEYSTORE_BASE64 }}
+          RECOVERY_STOREPASS: ${{ secrets.IQT_PROD_ANDROID_KEYSTORE_PASSWORD }}
+          RECOVERY_ALIAS: ${{ secrets.IQT_PROD_ANDROID_KEY_ALIAS }}
+          RECOVERY_KEYPASS: ${{ secrets.IQT_PROD_ANDROID_KEY_PASSWORD }}
+          RECOVERY_OTA: ${{ secrets.IQT_PROD_UPDATE_PRIVATE_KEY_BASE64 }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, sys, pathlib, tempfile, subprocess, hashlib, base64, json, tarfile, io, secrets
+          from pathlib import Path
+          def run(args, env=None, data=None):
+              r=subprocess.run(args, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+              if r.returncode: raise RuntimeError("command failed: "+args[0]+" "+args[1])
+              return r.stdout
+          def check(v, reason):
+              if not v: raise RuntimeError(reason)
+          def sha(b): return hashlib.sha256(b).hexdigest()
+          def decode(s): return base64.b64decode("".join(s.split()),validate=True)
+          def raw(n):
+              v=os.environ.get(n,"")
+              check(bool(v),"missing required input "+n)
+              return v.encode()
+          def main():
+              os.umask(0o077)
+              cfg=json.loads(os.environ["RECOVERY_CONFIG"])
+              output=Path(os.environ["RECOVERY_OUT"])
+              check(not output.exists(),"output exists")
+              cert=decode(os.environ["RECOVERY_RECIPIENT_CERT_B64"])
+              check(sha(run(["openssl","x509","-outform","DER"],data=cert))==cfg["recipient"],"recipient certificate mismatch")
+              files={}
+              proofs={}
+              with tempfile.TemporaryDirectory(prefix="owner-escrow-",dir="/dev/shm") as tmp:
+                  d=Path(tmp)
+                  (d/"recipient.pem").write_bytes(cert)
+                  challenge=d/"challenge"; challenge.write_bytes(b"Owner recovery synthetic test v1 "+secrets.token_bytes(48))
+                  def prove_pem(pem, expected, label, ed=False):
+                      p=d/(label+".pem"); p.write_bytes(pem)
+                      pub=d/(label+".pub.pem")
+                      pub.write_bytes(run(["openssl","pkey","-in",str(p),"-passin","pass:","-pubout"]))
+                      der=run(["openssl","pkey","-pubin","-in",str(pub),"-outform","DER"])
+                      check(sha(der)==expected,label+" public identity mismatch")
+                      sig=d/(label+".sig")
+                      if ed:
+                          sig.write_bytes(run(["openssl","pkeyutl","-sign","-rawin","-inkey",str(p),"-in",str(challenge)]))
+                          run(["openssl","pkeyutl","-verify","-rawin","-pubin","-inkey",str(pub),"-in",str(challenge),"-sigfile",str(sig)])
+                      else:
+                          sig.write_bytes(run(["openssl","dgst","-sha256","-sign",str(p),"-passin","pass:",str(challenge)]))
+                          run(["openssl","dgst","-sha256","-verify",str(pub),"-signature",str(sig),str(challenge)])
+                      proofs[label]=sha(der)
+                  if cfg.get("apk"):
+                      jks=decode(raw("RECOVERY_JKS_B64").decode())
+                      store=raw("RECOVERY_STOREPASS"); alias=raw("RECOVERY_ALIAS"); keypass=raw("RECOVERY_KEYPASS")
+                      p=d/"original.jks"; p.write_bytes(jks)
+                      env={k:v for k,v in os.environ.items() if not k.startswith("RECOVERY_")}
+                      env.update({"RECOVERY_STOREPASS":store.decode(),"RECOVERY_KEYPASS":keypass.decode(),"RECOVERY_TMPPASS":secrets.token_hex(24)})
+                      der=run(["keytool","-exportcert","-keystore",str(p),"-alias",alias.decode(),"-storepass:env","RECOVERY_STOREPASS"],env=env)
+                      check(sha(der)==cfg["apk"],"Android original certificate mismatch")
+                      pk=d/"proof.p12"
+                      run(["keytool","-importkeystore","-noprompt","-srckeystore",str(p),"-srcalias",alias.decode(),"-srcstorepass:env","RECOVERY_STOREPASS","-srckeypass:env","RECOVERY_KEYPASS","-destkeystore",str(pk),"-deststoretype","PKCS12","-deststorepass:env","RECOVERY_TMPPASS","-destkeypass:env","RECOVERY_TMPPASS"],env=env)
+                      k=run(["openssl","pkcs12","-in",str(pk),"-nocerts","-nodes","-passin","env:RECOVERY_TMPPASS"],env=env)
+                      certpub=run(["openssl","x509","-inform","DER","-pubkey","-noout"],data=der)
+                      expected=sha(run(["openssl","pkey","-pubin","-outform","DER"],data=certpub))
+                      prove_pem(k,expected,"android-private")
+                      proofs["android-certificate"]=sha(der)
+                      files["android/original.jks"]=jks
+                      files["android/store-password.txt"]=store
+                      files["android/key-alias.txt"]=alias
+                      files["android/key-password.txt"]=keypass
+                  if cfg.get("ota"):
+                      pem=raw("RECOVERY_OTA")
+                      if cfg.get("ota_b64"): pem=decode(pem.decode())
+                      prove_pem(pem,cfg["ota"],"ota-private",ed=cfg.get("ota_ed",False))
+                      files["ota/original-private.pem"]=pem
+                  check(bool(files),"no qualified signing data")
+                  manifest={"project":cfg["project"],"repo_id":cfg["repo_id"],"commit":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"recipient_sha256":cfg["recipient"],"identities":proofs,"files":{k:{"bytes":len(v),"sha256":sha(v)} for k,v in files.items()}}
+                  files["recovery-manifest.json"]=json.dumps(manifest,sort_keys=True).encode()
+                  buf=io.BytesIO()
+                  with tarfile.open(fileobj=buf,mode="w") as t:
+                      for k,v in sorted(files.items()):
+                          info=tarfile.TarInfo(k); info.size=len(v); info.mode=0o600; t.addfile(info,io.BytesIO(v))
+                  # Authenticated CMS envelope to the fixed owner recovery certificate.
+                  cms=run(["openssl","cms","-encrypt","-binary","-aes-256-gcm","-outform","DER",str(d/"recipient.pem")],data=buf.getvalue())
+                  check(len(cms)>1024,"unexpectedly small ciphertext")
+                  output.mkdir(mode=0o700)
+                  (output/"owner-recovery.cms").write_bytes(cms)
+                  receipt={"project":cfg["project"],"repo_id":cfg["repo_id"],"commit":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"recipient_sha256":cfg["recipient"],"identities":proofs,"ciphertext_sha256":sha(cms),"ciphertext_bytes":len(cms)}
+                  (output/"receipt.json").write_text(json.dumps(receipt,sort_keys=True))
+              print("ORIGINAL_IDENTITY_TEST_AND_OWNER_ENCRYPTION_OK")
+          if __name__ == "__main__":
+              try: main()
+              except Exception as e:
+                  print("RECOVERY_CHECK_FAILED:",type(e).__name__); sys.exit(1)
+          PY
+      - name: Upload encrypted owner recovery only
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: owner-recovery-escrow-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/owner-recovery-sealed/owner-recovery.cms
+            ${{ runner.temp }}/owner-recovery-sealed/receipt.json
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
+      - name: Remove encrypted temporary output
+        if: always()
+        shell: bash
+        run: |
+          rm -f -- "$RUNNER_TEMP/owner-recovery-sealed/owner-recovery.cms" "$RUNNER_TEMP/owner-recovery-sealed/receipt.json"
+          rmdir -- "$RUNNER_TEMP/owner-recovery-sealed" 2>/dev/null || true
