@@ -1,0 +1,52 @@
+name: IQ Tunnel synthetic HTTPS endpoint classification QA
+on:
+  push:
+    branches:
+      - qa/https-endpoint-result-20261230
+    paths:
+      - '.github/workflows/https-endpoint-result-qa.yml'
+      - 'lib/vpn/https_endpoint_result.dart'
+      - 'test/vpn/https_endpoint_result_test.dart'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iq-tunnel-synthetic-endpoint-qa
+  cancel-in-progress: false
+
+jobs:
+  endpoint-classification:
+    if: ${{ github.repository_id == '1466202773' && github.ref == 'refs/heads/qa/https-endpoint-result-20261230' && github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CI: 'true'
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+      DART_SUPPRESS_ANALYTICS: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: '3.50.0'
+          cache: false
+      - name: Prepare public dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter precache --linux
+          flutter pub get --enforce-lockfile
+      - name: Run only six synthetic endpoint-result cases offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The network namespace MUST be available. Tests never probe any endpoint.
+          # Flutter and its test process run again as the unprivileged runner.
+          sudo -n unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups \
+            env HOME="$HOME" PATH="$PATH" PUB_CACHE="${PUB_CACHE:-$HOME/.pub-cache}" \
+            CI=true FLUTTER_SUPPRESS_ANALYTICS=true DART_SUPPRESS_ANALYTICS=true \
+            flutter test --no-pub --reporter expanded test/vpn/https_endpoint_result_test.dart
+# No native build, private checkout, credentials, upload, signing or release.
