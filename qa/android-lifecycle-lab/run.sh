@@ -66,7 +66,7 @@ test "$(adb shell getprop ro.build.version.sdk </dev/null | tr -d "\r")" = 34
 test "$(adb devices </dev/null | awk 'NR>1 && $2=="device" {n++} END {print n+0}')" -eq 1
 echo "PASS: exact synthetic Android API34 device booted"
 adb install "$1/test.apk" </dev/null
-timeout 90 adb shell am instrument -w org.example.iqtunnellab/.LabInstrumentation </dev/null >"$1/test.log"
+timeout 90 adb shell am instrument -w -r org.example.iqtunnellab/.LabInstrumentation </dev/null >"$1/test.log"
 cat "$1/test.log"
 grep -F "INSTRUMENTATION_RESULT: no_network_permission=PASS" "$1/test.log"
 grep -F "INSTRUMENTATION_RESULT: synthetic_android_consent=PASS" "$1/test.log"
