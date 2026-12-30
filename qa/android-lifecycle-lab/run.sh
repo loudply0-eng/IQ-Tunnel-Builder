@@ -12,17 +12,17 @@ if ! test -x "$CMDLINE/bin/sdkmanager"; then
 fi
 MANAGER="$CMDLINE/bin/sdkmanager"
 AVDMANAGER="$CMDLINE/bin/avdmanager"
-test -f "$CMDLINE/source.properties"
+test -f "$CMDLINE/source.properties" || { echo 'Missing command-line tool metadata'; exit 1; }
 grep -E '^Pkg.Revision[[:space:]]*=' "$CMDLINE/source.properties"
 grep -Eq '^Pkg.Revision[[:space:]]*=[[:space:]]*12\.0([[:space:]]*)
 IMAGE='system-images;android-34;google_apis;x86_64'
-test -x "$MANAGER"
-test -x "$AVDMANAGER"
-test -x "$TOOLS/aapt2"
-test -x "$TOOLS/d8"
-test -x "$TOOLS/apksigner"
-test -f "$PLATFORM"
-test -c /dev/kvm
+test -x "$MANAGER" || { echo 'Missing SDK manager'; exit 1; }
+test -x "$AVDMANAGER" || { echo 'Missing AVD manager'; exit 1; }
+test -x "$TOOLS/aapt2" || { echo 'Missing pinned aapt2'; exit 1; }
+test -x "$TOOLS/d8" || { echo 'Missing pinned d8'; exit 1; }
+test -x "$TOOLS/apksigner" || { echo 'Missing pinned apksigner'; exit 1; }
+test -f "$PLATFORM" || { echo 'Missing pinned platform android-34'; exit 1; }
+test -c /dev/kvm || { echo 'No /dev/kvm device; cannot safely qualify actual Android emulator on this runner'; exit 1; }
 # Only official SDK setup before isolation. Do not accept new agreements.
 "$MANAGER" --install emulator "$IMAGE" </dev/null
 test -x "$SDK/emulator/emulator"
