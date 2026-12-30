@@ -26,7 +26,7 @@ class ProviderSubscriptionParser {
       }
       candidates = json['servers'] as List;
     } else {
-      candidates = payload.split(RegExp(r'\\r?\\n'));
+      candidates = payload.split(RegExp(r'\r?\n'));
     }
     if (candidates.length > 10000) {
       throw const FormatException('Too many subscription entries.');
