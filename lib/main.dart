@@ -17,6 +17,7 @@ import 'app_theme.dart';
 import 'openwrt/openwrt_page.dart';
 import 'security/encrypted_profile_store.dart';
 import 'vpn/libxray_vpn_engine.dart';
+import 'vpn/tunnel_sharing_setup_page.dart';
 import 'vpn/vpn_engine.dart';
 import 'update/android_package_installer.dart';
 import 'security/encrypted_vault.dart';
@@ -1100,6 +1101,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     ));
   }
 
+  Future<void> _openTunnelSharing() async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => const TunnelSharingSetupPage(),
+    ));
+  }
+
   Future<void> _openOpenWrt() async {
     await Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => const OpenWrtPage(),
@@ -1506,6 +1513,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             title: const Text('IQ Tunnel'),
             centerTitle: true,
             actions: [
+              IconButton(
+                tooltip: 'مشاركة النفق',
+                onPressed: _openTunnelSharing,
+                icon: const Icon(Icons.share_rounded),
+              ),
               IconButton(
                 tooltip: 'إدارة OpenWrt',
                 onPressed: _openOpenWrt,
