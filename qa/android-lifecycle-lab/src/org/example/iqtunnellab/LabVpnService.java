@@ -9,11 +9,17 @@ import android.os.ParcelFileDescriptor;
 import java.util.concurrent.CountDownLatch;
 
 public final class LabVpnService extends VpnService {
+    static final String STOP = "org.example.iqtunnellab.STOP";
     static final CountDownLatch opened = new CountDownLatch(1);
     static final CountDownLatch closed = new CountDownLatch(1);
     static volatile boolean established;
     private ParcelFileDescriptor descriptor;
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && STOP.equals(intent.getAction())) {
+            closeFixture();
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         NotificationManager manager = getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel("lab", "Synthetic lifecycle",
                 NotificationManager.IMPORTANCE_LOW));
@@ -29,8 +35,8 @@ public final class LabVpnService extends VpnService {
         finally { opened.countDown(); }
         return START_NOT_STICKY;
     }
-    @Override public void onRevoke() { stopSelf(); }
-    @Override public void onDestroy() {
+    @Override public void onRevoke() { closeFixture(); stopSelf(); }
+    private void closeFixture() {
         try {
             if (descriptor != null) descriptor.close();
         } catch (java.io.IOException ignored) {}
@@ -40,6 +46,6 @@ public final class LabVpnService extends VpnService {
             closed.countDown();
         }
         stopForeground(true);
-        super.onDestroy();
     }
+    @Override public void onDestroy() { closeFixture(); super.onDestroy(); }
 }
