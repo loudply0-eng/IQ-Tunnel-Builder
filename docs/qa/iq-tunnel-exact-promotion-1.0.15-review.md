@@ -11,7 +11,8 @@ has qualified the deployment adapter. No catalog, premium or sharing features.
 - Builder workflow commit: b3350e503352a593b5f2f222781b4c19c6940d49
 - Signed run: 52735768313; job: 163216429495; successful completed attempt
 - Source: a9c6040b71d51de99631640e8908cebcc9ecf6e9
-- Artifact ID: 18235208843; name: iq-tunnel-signed-release
+- Artifact ID: 18235208843; name: iq-tunnel-signed-release-apk
+- Backup policy evidence ID: 18236080699; SHA256: 1aceaba74e821fc7a10811a0ffe3dc0180b4fd4d458a2cb2f74f094c2a287f2e (ZIP CRC and evidence verified; both cloud/device exclusions recorded).
 - ZIP bytes: 64516027
 - ZIP SHA256: dfda156035006aab6e9cd1d5f0d124fdc2484dae6ff1e8e5e35246cdf6c20d19
 - APK entry: IQ-Tunnel-1.0.15-18.apk
