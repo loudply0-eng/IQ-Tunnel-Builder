@@ -64,7 +64,7 @@ public final class LabInstrumentation extends Instrumentation {
             require(LabVpnService.opened.await(15, TimeUnit.SECONDS)
                     && LabVpnService.established, "No-route synthetic TUN establish failed");
             result.putString("no_route_tun_established", "PASS");
-            require(c.stopService(service), "Synthetic service was not running");
+            c.startService(new Intent(c, LabVpnService.class).setAction(LabVpnService.STOP));
             require(LabVpnService.closed.await(15, TimeUnit.SECONDS)
                     && !LabVpnService.established, "Synthetic descriptor did not close");
             result.putString("synthetic_service_stop", "PASS");
