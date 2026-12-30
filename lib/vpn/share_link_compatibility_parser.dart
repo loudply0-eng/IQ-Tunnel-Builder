@@ -75,6 +75,55 @@ class ShareLinkCompatibilityParser {
     );
   }
 
+  /// Connection plan: first real input is the chosen primary. Keep each
+  /// later source node in order; native conversion may omit invalid outbounds,
+  /// so the primary is always converted separately.
+  static List<String> orderedCandidates(String payload) {
+    var source = payload.trim();
+    if (source.isEmpty) return const <String>[];
+    bool conf(String text) => RegExp(r'^\s*\[Interface\]\s*$', multiLine: true,
+        caseSensitive: false).hasMatch(text);
+    if (conf(source)) return <String>[source];
+    if (!source.startsWith('{') && !source.contains('://')) {
+      final decoded = _decodeBase64Text(source.replaceAll(RegExp(r'\s+'), ''));
+      if (decoded != null && (decoded.trimLeft().startsWith('{') || conf(decoded) ||
+          RegExp(r'^\s*(?:wireguard|wg|vmess|vless|trojan|ss|socks|socks5|hysteria2|hy2)://',
+            multiLine: true, caseSensitive: false).hasMatch(decoded))) {
+        source = decoded.trim();
+      }
+    }
+    if (conf(source)) return <String>[source];
+    if (source.startsWith('{')) {
+      final document = jsonDecode(source);
+      if (document is! Map || document['outbounds'] is! List) {
+        throw const FormatException('لا توجد عقد اتصال صالحة في ملف JSON.');
+      }
+      final nodes = document['outbounds'] as List;
+      if (nodes.isEmpty || nodes.length > 1024) {
+        throw const FormatException('عدد عقد الاتصال في الملف غير مدعوم.');
+      }
+      return <String>[
+        jsonEncode({'outbounds': [nodes.first]}),
+        if (nodes.length > 1) jsonEncode({'outbounds': nodes.skip(1).toList()}),
+      ];
+    }
+    final nodes = <String>[];
+    for (final raw in source.split(RegExp(r'\r?\n'))) {
+      final line = raw.trim();
+      final separator = line.indexOf('://');
+      if (separator <= 0) continue;
+      final scheme = line.substring(0, separator);
+      if (scheme.contains(RegExp(r'[\s#]'))) continue; // subscription header/comment
+      nodes.add(line);
+      if (nodes.length > 1024) {
+        throw const FormatException('عدد عقد الاتصال في الملف غير مدعوم.');
+      }
+    }
+    // Opaque native input retains a single strict primary; a converter that
+    // yields multiple unknown candidates cannot prove which one was selected.
+    return nodes.isEmpty ? <String>[source] : List<String>.unmodifiable(nodes);
+  }
+
   /// Parses legacy vmess://Base64(JSON) QR links. Modern vmess://UUID@host
   /// links are deliberately passed to the official converter.
   static Map<String, dynamic>? parseLegacyVmessLink(String source) {
