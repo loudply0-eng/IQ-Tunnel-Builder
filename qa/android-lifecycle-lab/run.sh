@@ -14,7 +14,7 @@ MANAGER="$CMDLINE/bin/sdkmanager"
 AVDMANAGER="$CMDLINE/bin/avdmanager"
 test -f "$CMDLINE/source.properties" || { echo 'Missing command-line tool metadata'; exit 1; }
 grep -E '^Pkg.Revision[[:space:]]*=' "$CMDLINE/source.properties"
-grep -Eq '^Pkg.Revision[[:space:]]*=[[:space:]]*12\.0([[:space:]]*)
+grep -Fxq 'Pkg.Revision=12.0' "$CMDLINE/source.properties" || { echo 'Unexpected command-line tools revision'; exit 1; }
 IMAGE='system-images;android-34;google_apis;x86_64'
 test -x "$MANAGER" || { echo 'Missing SDK manager'; exit 1; }
 test -x "$AVDMANAGER" || { echo 'Missing AVD manager'; exit 1; }
