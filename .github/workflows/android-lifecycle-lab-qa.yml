@@ -1,0 +1,29 @@
+name: IQ Tunnel synthetic Android lifecycle lab
+on:
+  push:
+    branches:
+      - qa/android-lifecycle-lab-20261230
+    paths:
+      - '.github/workflows/android-lifecycle-lab-qa.yml'
+      - 'qa/android-lifecycle-lab/**'
+permissions:
+  contents: read
+concurrency:
+  group: iq-tunnel-android-lifecycle-lab
+  cancel-in-progress: false
+jobs:
+  lifecycle-lab:
+    if: ${{ github.repository_id == '1466202773' && github.ref == 'refs/heads/qa/android-lifecycle-lab-20261230' && github.event_name == 'push' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: qa/android-lifecycle-lab
+      - name: Synthetic emulator lifecycle with no external traffic
+        shell: bash
+        run: bash qa/android-lifecycle-lab/run.sh
+# No private checkout, production environment, secrets, production signing,
+# deployment, upload, or real profiles. Only ephemeral synthetic test identity.
