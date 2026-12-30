@@ -11,8 +11,8 @@ void main() {
   testWidgets('empty preview honestly labels sources as local only',
       (tester) async {
     await tester.pumpWidget(page(VpnSubscriptionCatalog([])));
-    expect(find.text('V2Shizzi'), findsOneWidget);
-    expect(find.text('VOLTX'), findsOneWidget);
+    expect(find.text('مجموعة السيرفرات الأولى'), findsOneWidget);
+    expect(find.text('مجموعة السيرفرات الثانية'), findsOneWidget);
     expect(find.text('ملفاتي الخاصة'), findsOneWidget);
     expect(find.text('لا توجد مصادر محلية صالحة'), findsNWidgets(3));
     expect(find.text('هذه معلومات محلية فقط؛ لم يتم اختبار الاتصال.'),
