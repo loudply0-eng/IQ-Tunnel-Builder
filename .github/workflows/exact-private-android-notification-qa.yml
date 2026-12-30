@@ -1,0 +1,171 @@
+# Protected test-only actual Android notification acceptance. No production build.
+name: IQ Tunnel exact candidate isolated Android notification QA
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_qa:
+        type: boolean
+        required: true
+        default: false
+        description: Run exact candidate notification and picker intent fixture only
+permissions:
+  contents: read
+concurrency:
+  group: iq-tunnel-exact-candidate-android-notification-qa
+  cancel-in-progress: false
+jobs:
+  exact-android:
+    if: ${{ github.repository_id == '1466202773' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.confirm_qa == true }}
+    environment: iq-tunnel-qa
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Prepare installed official Android SDK and disposable emulator before private checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="$ANDROID_HOME"
+          TOOLS="$SDK/build-tools/35.0.0"
+          CMDLINE="$SDK/cmdline-tools/12.0"
+          if ! test -x "$CMDLINE/bin/sdkmanager"; then CMDLINE="$SDK/cmdline-tools/latest"; fi
+          grep -Fxq 'Pkg.Revision=12.0' "$CMDLINE/source.properties"
+          command -v kotlinc
+          kotlinc -version
+          java -version
+          for tool in aapt2 d8 apksigner zipalign; do test -x "$TOOLS/$tool"; done
+          test -f "$SDK/platforms/android-34/android.jar"
+          test -c /dev/kvm
+          IMAGE='system-images;android-34;google_apis;x86_64'
+          "$CMDLINE/bin/sdkmanager" --install emulator "$IMAGE" </dev/null
+          test -x "$SDK/emulator/emulator"
+          test -x "$SDK/platform-tools/adb"
+          if ! ldconfig -p | grep 'libpulse.so.0' >/dev/null; then
+            sudo -n apt-get update -qq
+            pulse_version="$(apt-cache policy libpulse0 | awk '/Candidate:/ {print $2; exit}')"
+            test -n "$pulse_version"
+            test "$pulse_version" != '(none)'
+            sudo -n apt-get install -y --no-install-recommends "libpulse0=$pulse_version"
+          fi
+          "$SDK/emulator/emulator" -version
+          LAB="$RUNNER_TEMP/iqt-exact-android"
+          mkdir -m 700 "$LAB"
+          export ANDROID_AVD_HOME="$LAB/avd"
+          mkdir -m 700 "$ANDROID_AVD_HOME"
+          printf 'no\n' | "$CMDLINE/bin/avdmanager" create avd --name iqt_candidate_lab --package "$IMAGE" --force
+      - name: Checkout only exact reviewed private source and synthetic fixture
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: loudply0-eng/IQ-Tunnel
+          ref: 4e992319abc6c8c3acba6eb039fdadaa5a529c00
+          ssh-key: ${{ secrets.IQT_QA_SOURCE_DEPLOY_KEY }}
+          path: private-source
+          persist-credentials: false
+          show-progress: false
+          submodules: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /packages/iqtunnel_xray/android/src/main/kotlin/com/iqtunnel/xray/IqTunnelVpnService.kt
+            /packages/iqtunnel_xray/android/src/main/kotlin/com/iqtunnel/xray/IqTunnelXrayPlugin.kt
+            /qa/android-candidate-acceptance/AndroidManifest.xml
+            /qa/android-candidate-acceptance/CandidateInstrumentation.template
+            /qa/android-candidate-acceptance/extract_android_candidate.py
+      - name: Exact private candidate compile and real isolated Android instrumentation
+        shell: bash
+        working-directory: private-source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 4e992319abc6c8c3acba6eb039fdadaa5a529c00
+          LAB="$RUNNER_TEMP/iqt-exact-android"
+          test -d "$LAB/avd"
+          cat >"$LAB/guest.sh" <<'GUEST'
+          set -euo pipefail
+          lab="$1"; src="$2"; sdk="$3"
+          tools="$sdk/build-tools/35.0.0"
+          platform="$sdk/platforms/android-34/android.jar"
+          fixture="$src/qa/android-candidate-acceptance"
+          native="$src/packages/iqtunnel_xray/android/src/main/kotlin/com/iqtunnel/xray"
+          test -r /dev/kvm
+          test -w /dev/kvm
+          emulator -accel-check
+          echo 'PASS: isolated Android emulator acceleration'
+          if ! python3 "$fixture/extract_android_candidate.py" "$native/IqTunnelVpnService.kt" "$native/IqTunnelXrayPlugin.kt" "$fixture/CandidateInstrumentation.template" "$lab/CandidateInstrumentation.kt" >"$lab/extract.log" 2>&1; then
+            echo 'Exact method extraction failed (private details withheld)'; exit 1
+          fi
+          if ! timeout 180 kotlinc "$lab/CandidateInstrumentation.kt" -classpath "$platform" -jvm-target 1.8 -include-runtime -d "$lab/fixture.jar" >"$lab/compile.log" 2>&1; then
+            echo 'Kotlin Android compile failed (private details withheld)'; exit 1
+          fi
+          # D8 consumes class bytecode only; discard jar metadata/multi-release classes.
+          python3 - "$lab/fixture.jar" "$lab/classes.jar" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as a, zipfile.ZipFile(sys.argv[2], "w") as b:
+              count = 0
+              for n in a.namelist():
+                  if n.endswith(".class") and not n.startswith("META-INF/") and n != "module-info.class":
+                      b.writestr(n, a.read(n))
+                      count += 1
+              assert count > 0
+          PY
+          mkdir "$lab/dex"
+          if ! "$tools/aapt2" link -I "$platform" --manifest "$fixture/AndroidManifest.xml" -o "$lab/unsigned.apk" >"$lab/aapt.log" 2>&1; then
+            echo 'Synthetic manifest packaging failed (private details withheld)'; exit 1
+          fi
+          if ! "$tools/d8" --min-api 31 --lib "$platform" --output "$lab/dex" "$lab/classes.jar" >"$lab/d8.log" 2>&1; then
+            echo 'Synthetic D8 compile failed (private details withheld)'; exit 1
+          fi
+          test -s "$lab/dex/classes.dex"
+          (cd "$lab/dex" && zip -q "$lab/unsigned.apk" classes*.dex)
+          keytool -genkeypair -alias synthetic-test -keystore "$lab/test.jks" -storepass changeit -keypass changeit -dname 'CN=Synthetic QA only' -keyalg RSA -keysize 2048 -validity 1 >/dev/null 2>&1
+          "$tools/zipalign" -f 4 "$lab/unsigned.apk" "$lab/aligned.apk"
+          "$tools/apksigner" sign --ks "$lab/test.jks" --ks-pass pass:changeit --ks-key-alias synthetic-test --key-pass pass:changeit --out "$lab/test.apk" "$lab/aligned.apk" >"$lab/sign.log" 2>&1
+          "$tools/apksigner" verify "$lab/test.apk" >"$lab/verify.log" 2>&1
+          adb start-server </dev/null >/dev/null
+          emulator -avd iqt_candidate_lab -no-window -no-audio -no-snapshot -wipe-data -no-boot-anim -gpu swiftshader_indirect -accel on </dev/null >"$lab/emulator.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; adb kill-server </dev/null >/dev/null 2>&1 || true' EXIT
+          if ! timeout 180 adb wait-for-device </dev/null; then echo 'Emulator did not connect'; exit 1; fi
+          for i in $(seq 1 90); do
+            test "$(adb shell getprop sys.boot_completed </dev/null | tr -d "\r")" = 1 && break
+            sleep 2
+          done
+          test "$(adb shell getprop sys.boot_completed </dev/null | tr -d "\r")" = 1
+          test "$(adb shell getprop ro.build.version.sdk </dev/null | tr -d "\r")" = 34
+          test "$(adb devices </dev/null | awk 'NR>1 && $2=="device" {n++} END {print n+0}')" -eq 1
+          echo 'PASS: exact synthetic Android API34 device booted'
+          adb install "$lab/test.apk" </dev/null >"$lab/install.log" 2>&1
+          if ! timeout 120 adb shell am instrument -w -r org.example.iqtunnelcandidateqa/.CandidateInstrumentation </dev/null >"$lab/test.log" 2>&1; then
+            echo 'Actual Android instrumentation failed (private details withheld)'; exit 1
+          fi
+          for name in no_network_permission actual_android_immutable_actions open_does_not_request_picker actual_warm_picker_one_shot actual_cold_picker_one_shot actual_nonexported_service_stop_delivery; do
+            marker="INSTRUMENTATION_RESULT: $name=PASS"
+            test "$(grep -Fxc "$marker" "$lab/test.log")" -eq 1
+            printf '%s\n' "$marker"
+          done
+          test "$(grep -Fxc 'INSTRUMENTATION_CODE: -1' "$lab/test.log")" -eq 1
+          printf 'CANDIDATE_ANDROID_NOTIFICATION_ACCEPTED\n' >"$lab/receipt"
+          GUEST
+          cat >"$LAB/ns.sh" <<'NS'
+          set -euo pipefail
+          ip link set dev lo up
+          test "$(ip -o link show | wc -l)" -eq 1
+          test -z "$(ip -4 route show default)"
+          test -z "$(ip -6 route show default)"
+          echo 'PASS: host namespace only loopback, no default routes'
+          uid="$1"; gid="$2"; home="$3"; sdk="$4"; lab="$5"; src="$6"; tools_path="$7"; java_home="$8"
+          kvm_gid="$(getent group kvm | cut -d: -f3)"
+          test -n "$kvm_gid"
+          test "$(stat -c %g /dev/kvm)" = "$kvm_gid"
+          setpriv --reuid="$uid" --regid="$gid" --groups "$kvm_gid" --no-new-privs \
+            env -i HOME="$home" PATH="$sdk/platform-tools:$sdk/emulator:$tools_path" JAVA_HOME="$java_home" \
+            ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk" ANDROID_AVD_HOME="$lab/avd" \
+            bash "$lab/guest.sh" "$lab" "$src" "$sdk" </dev/null
+          NS
+          chmod 600 "$LAB/guest.sh" "$LAB/ns.sh"
+          sudo -n unshare --net -- bash "$LAB/ns.sh" "$(id -u)" "$(id -g)" "$HOME" "$ANDROID_HOME" "$LAB" "$PWD" "$PATH" "$JAVA_HOME" </dev/null
+          test -f "$LAB/receipt"
+          grep -Fxq CANDIDATE_ANDROID_NOTIFICATION_ACCEPTED "$LAB/receipt"
+          echo 'PASS: independently required actual Android candidate notification receipt (exact methods, fake service/channel)'
+      - name: Remove all private source and ephemeral fixture
+        if: always()
+        shell: bash
+        run: rm -rf -- "$GITHUB_WORKSPACE/private-source" "$RUNNER_TEMP/iqt-exact-android"
+# No real VPN, INTERNET permission, production signer, release, deployment, upload-artifact, or real profile.
