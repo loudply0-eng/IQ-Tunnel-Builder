@@ -3,12 +3,12 @@
 # main branch only, owner required reviewer, admin bypass disabled, no environment secrets.
 # Use only the existing owner-authorized read-only QA checkout key.
 # No app source from the private repository is printed or uploaded.
-name: IQ Tunnel exact private traffic advisory QA
+name: IQ Tunnel exact private combined preview and state QA
 on:
   workflow_dispatch:
     inputs:
       confirm_qa:
-        description: Run only the offline passive diagnostic integration checks
+        description: Run only the offline combined preview and diagnostic state checks
         type: boolean
         default: false
         required: true
@@ -53,7 +53,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: loudply0-eng/IQ-Tunnel
-          ref: c6a6a48c27513d5b3d30547e18d40ca64bccfc77
+          ref: 3c59e39716a5d0e8e544833cece9076dc18f96f0
           ssh-key: ${{ secrets.IQT_QA_SOURCE_DEPLOY_KEY }}
           path: private-source
           persist-credentials: false
@@ -63,7 +63,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git -C private-source rev-parse HEAD)" = "c6a6a48c27513d5b3d30547e18d40ca64bccfc77"
+          test "$(git -C private-source rev-parse HEAD)" = "3c59e39716a5d0e8e544833cece9076dc18f96f0"
           cmp -s public-source/pubspec.lock private-source/pubspec.lock
           cmp -s public-source/packages/iqtunnel_xray/pubspec.yaml private-source/packages/iqtunnel_xray/pubspec.yaml
       - name: Network-isolated Dart integration analysis and synthetic regression only
@@ -93,15 +93,15 @@ jobs:
             echo "QA offline dependency resolution failed (private output withheld)"
             exit 1
           fi
-          if ! entry flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings lib/main.dart lib/vpn/libxray_vpn_engine.dart lib/vpn/tunnel_traffic_health_monitor.dart lib/vpn/https_endpoint_result.dart test/vpn/https_endpoint_adapter_integration_test.dart; then
+          if ! entry flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings lib/main.dart lib/vpn/libxray_vpn_engine.dart lib/vpn/https_endpoint_result.dart lib/vpn/local_catalog_preview_page.dart lib/vpn/provider_catalog_summary.dart lib/vpn/vpn_subscription_catalog.dart lib/vpn/iq_premium_preview.dart test/vpn/https_endpoint_adapter_integration_test.dart test/vpn/local_catalog_preview_page_test.dart; then
             echo "QA static analysis failed (private output withheld)"
             exit 1
           fi
-          if ! entry flutter test --no-pub test/vpn/https_endpoint_adapter_integration_test.dart; then
-            echo "QA mock adapter integration test failed (private output withheld)"
+          if ! entry flutter test --no-pub test/vpn/https_endpoint_adapter_integration_test.dart test/vpn/local_catalog_preview_page_test.dart; then
+            echo "QA mock adapter or preview navigation integration test failed (private output withheld)"
             exit 1
           fi
-          echo "QA exact private revision: offline static analysis and synthetic diagnostic tests passed."
+          echo "QA exact private revision: offline static analysis and synthetic adapter/preview navigation tests passed."
       - name: Remove private workspace
         if: always()
         shell: bash
