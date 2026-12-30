@@ -18,6 +18,7 @@ import 'openwrt/openwrt_page.dart';
 import 'security/encrypted_profile_store.dart';
 import 'vpn/libxray_vpn_engine.dart';
 import 'vpn/vpn_engine.dart';
+import 'vpn/tunnel_traffic_health_monitor.dart';
 import 'update/android_package_installer.dart';
 import 'security/encrypted_vault.dart';
 
@@ -965,6 +966,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   String? activeProfileId;
   int uploadSpeed = 0, downloadSpeed = 0, uploadTotal = 0, downloadTotal = 0;
   bool trafficStatsAvailable = false;
+  final _trafficHealthMonitor = TunnelTrafficHealthMonitor();
+  TunnelTrafficHealth _trafficHealth = TunnelTrafficHealth.awaitingSamples;
   StreamSubscription<VpnEngineState>? _tunnelStateSubscription;
   StreamSubscription<VpnTrafficStats>? _tunnelStatsSubscription;
   bool _updateNotificationsInitialized = false;
@@ -1122,6 +1125,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       _tunnelStateSubscription = _vpnEngine.watchConnectionState().listen((state) {
         if (!mounted) return;
         setState(() {
+          if (tunnelStatus != state.status) {
+            _trafficHealthMonitor.reset();
+            _trafficHealth = TunnelTrafficHealth.awaitingSamples;
+          }
           tunnelStatus = state.status;
           tunnelError = state.error;
           if (state.status == VpnEngineStatus.connected) {
@@ -1143,6 +1150,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           uploadTotal = stats.uploadTotal;
           downloadTotal = stats.downloadTotal;
           trafficStatsAvailable = stats.available;
+          _trafficHealth = _trafficHealthMonitor.observe(
+            at: DateTime.now(),
+            connected: tunnelStatus == VpnEngineStatus.connected,
+            statsAvailable: stats.available,
+            uploadTotal: stats.uploadTotal,
+            downloadTotal: stats.downloadTotal,
+          );
         });
       });
       if (mounted) setState(() {
@@ -1572,6 +1586,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           ] else
                             Text('إحصائيات حركة المرور قيد الربط',
                                 style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 12)),
+                          if (tunnelStatus == VpnEngineStatus.connected &&
+                              trafficStatsAvailable &&
+                              _trafficHealth == TunnelTrafficHealth.uploadWithoutReceive)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: Text(
+                                language == 'ar'
+                                    ? 'لوحظ رفع مستمر بدون تنزيل؛ هذا مؤشر إحصائي فقط ولا يؤكد وجود خلل.'
+                                    : 'Repeated upload with no incoming bytes; counters alone do not confirm a fault.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 12),
+                              ),
+                            ),
                           if (tunnelError != null && tunnelStatus != VpnEngineStatus.connected)
                             Padding(
                               padding: const EdgeInsets.only(top: 8),
