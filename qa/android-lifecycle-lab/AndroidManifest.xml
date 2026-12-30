@@ -1,0 +1,19 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.example.iqtunnellab" android:versionCode="1" android:versionName="1">
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+    <application android:allowBackup="false" android:label="Synthetic VPN lifecycle lab">
+        <activity android:name=".LabActivity" android:exported="false"/>
+        <service android:name=".LabVpnService" android:exported="false"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Isolated synthetic service lifecycle test"/>
+            <intent-filter><action android:name="android.net.VpnService"/></intent-filter>
+        </service>
+    </application>
+    <instrumentation android:name=".LabInstrumentation"
+        android:targetPackage="org.example.iqtunnellab"
+        android:label="Synthetic lifecycle lab"/>
+</manifest>
