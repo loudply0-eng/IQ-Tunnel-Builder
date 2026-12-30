@@ -68,7 +68,8 @@ public final class LabInstrumentation extends Instrumentation {
             require(LabVpnService.closed.await(15, TimeUnit.SECONDS)
                     && !LabVpnService.established, "Synthetic descriptor did not close");
             result.putString("synthetic_service_stop", "PASS");
-            result.putString("stream", "PASS: real Android no-network lifecycle only; no VPN data path or HTTPS tested");
+            CallbackOwnershipFixture.run(result);
+            result.putString("stream", "PASS: real Android no-network lifecycle and synthetic callback ownership; no VPN data path or HTTPS tested");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable failure) {
             result.putString("stream", "FAIL: " + failure.getClass().getSimpleName()
