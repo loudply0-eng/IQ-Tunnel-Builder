@@ -45,8 +45,16 @@ jobs:
           set -euo pipefail
           # The network namespace MUST be available. Tests never probe any endpoint.
           # Flutter and its test process run again as the unprivileged runner.
-          sudo -n unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups \
-            env HOME="$HOME" PATH="$PATH" PUB_CACHE="${PUB_CACHE:-$HOME/.pub-cache}" \
-            CI=true FLUTTER_SUPPRESS_ANALYTICS=true DART_SUPPRESS_ANALYTICS=true \
-            flutter test --no-pub --reporter expanded test/vpn/https_endpoint_result_test.dart
+          sudo -n unshare --net -- bash -c '
+            set -euo pipefail
+            # Flutter test harness uses local IPC over loopback; no other link is allowed.
+            ip link set dev lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            test -z "$(ip -4 route show default)"
+            test -z "$(ip -6 route show default)"
+            exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs \
+              env HOME="$3" PATH="$4" PUB_CACHE="$5" \
+              CI=true FLUTTER_SUPPRESS_ANALYTICS=true DART_SUPPRESS_ANALYTICS=true \
+              flutter test --no-pub --reporter expanded test/vpn/https_endpoint_result_test.dart
+          ' _ "$(id -u)" "$(id -g)" "$HOME" "$PATH" "${PUB_CACHE:-$HOME/.pub-cache}"
 # No native build, private checkout, credentials, upload, signing or release.
