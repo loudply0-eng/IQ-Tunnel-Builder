@@ -1,0 +1,105 @@
+# INERT REVIEW DRAFT: outside .github/workflows, never executed.
+# Do not move into workflows until owner approves exact draft and verifies
+# existing dedicated non-production QA environment (main-only, required
+# trusted reviewer, no administrator bypass) and existing read-only QA key.
+# This proposal assumes environment iq-tunnel-qa, not yet verified.
+name: IQ Tunnel exact private traffic advisory QA
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_qa:
+        description: Run only the offline passive diagnostic integration checks
+        type: boolean
+        default: false
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iq-tunnel-exact-private-advisory-qa
+  cancel-in-progress: false
+
+jobs:
+  exact-qa:
+    if: ${{ github.repository_id == '1466202773' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.confirm_qa == true }}
+    environment: iq-tunnel-qa
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CI: 'true'
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+      DART_SUPPRESS_ANALYTICS: 'true'
+    steps:
+      - name: Checkout exact reviewed public package metadata
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 9b842e4c70b2b9c2987bd3943fa5f4013a103a34
+          path: public-source
+          persist-credentials: false
+          show-progress: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: '3.50.0'
+          cache: false
+      - name: Prepare public dependency cache before private checkout
+        working-directory: public-source
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter precache --linux
+          flutter pub get --enforce-lockfile
+      - name: Checkout exact private preservation revision with existing QA read-only key
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: loudply0-eng/IQ-Tunnel
+          ref: 201bc52b6e160a4515245648167f30b8b56f9d95
+          ssh-key: ${{ secrets.IQT_QA_SOURCE_DEPLOY_KEY }}
+          path: private-source
+          persist-credentials: false
+          show-progress: false
+          submodules: false
+      - name: Verify revision and matching dependency metadata without displaying code
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C private-source rev-parse HEAD)" = "201bc52b6e160a4515245648167f30b8b56f9d95"
+          cmp -s public-source/pubspec.lock private-source/pubspec.lock
+          cmp -s public-source/packages/iqtunnel_xray/pubspec.yaml private-source/packages/iqtunnel_xray/pubspec.yaml
+      - name: Network-isolated Dart integration analysis and synthetic regression only
+        working-directory: private-source
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Fail closed if the network namespace or privilege drop is unavailable.
+          # Nothing from private source is emitted to these public logs.
+          log="$(mktemp "$RUNNER_TEMP/iqt-private-qa.XXXXXX")"
+          chmod 600 "$log"
+          trap 'rm -f "$log"' EXIT
+          entry() {
+            sudo -n unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups \
+              env HOME="$HOME" PATH="$PATH" PUB_CACHE="${PUB_CACHE:-$HOME/.pub-cache}" \
+              CI=true FLUTTER_SUPPRESS_ANALYTICS=true DART_SUPPRESS_ANALYTICS=true \
+              "$@" >"$log" 2>&1
+          }
+          if ! entry flutter pub get --offline --enforce-lockfile; then
+            echo "QA offline dependency resolution failed (private output withheld)"
+            exit 1
+          fi
+          if ! entry flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings lib/main.dart lib/vpn/tunnel_traffic_health_monitor.dart test/vpn/tunnel_traffic_health_monitor_test.dart; then
+            echo "QA static analysis failed (private output withheld)"
+            exit 1
+          fi
+          if ! entry flutter test --no-pub test/vpn/tunnel_traffic_health_monitor_test.dart; then
+            echo "QA synthetic diagnostic test failed (private output withheld)"
+            exit 1
+          fi
+          echo "QA exact private revision: offline static analysis and synthetic diagnostic tests passed."
+      - name: Remove private workspace
+        if: always()
+        shell: bash
+        run: rm -rf -- "$GITHUB_WORKSPACE/private-source"
+# No build/signing/publishing/upload-artifact; no traffic probes or real VPN.
+# The workflow has no push, pull_request, schedule, or repository_dispatch event.
+# Public dependency setup uses ordinary CI network before private checkout.
+# Test commands run with no network interface except the isolated loopback.
