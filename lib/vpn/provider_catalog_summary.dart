@@ -10,8 +10,8 @@ class ProviderCatalogSummary extends StatelessWidget {
   final VpnSubscriptionCatalog catalog;
 
   static const _labels = {
-    VpnSubscriptionProvider.v2shizzi: 'V2Shizzi',
-    VpnSubscriptionProvider.voltx: 'VOLTX',
+    VpnSubscriptionProvider.v2shizzi: 'مجموعة السيرفرات الأولى',
+    VpnSubscriptionProvider.voltx: 'مجموعة السيرفرات الثانية',
     VpnSubscriptionProvider.custom: 'ملفاتي الخاصة',
   };
 
