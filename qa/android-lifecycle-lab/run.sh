@@ -54,12 +54,19 @@ test -z "$(ip -4 route show default)"
 test -z "$(ip -6 route show default)"
 echo "PASS: host network namespace has only loopback, no default routes"
 uid="$1"; gid="$2"; home="$3"; sdk="$4"; avd="$5"; lab="$6"
-setpriv --reuid="$uid" --regid="$gid" --init-groups --no-new-privs \
+kvm_gid="$(getent group kvm | cut -d: -f3)"
+test -n "$kvm_gid"
+test "$(stat -c %g /dev/kvm)" = "$kvm_gid"
+# Grant only the isolated emulator process the device's existing group.
+# No usermod, chmod, persistent permission or global runner policy changes.
+setpriv --reuid="$uid" --regid="$gid" --groups "$kvm_gid" --no-new-privs \
   env HOME="$home" PATH="$sdk/platform-tools:$sdk/emulator:/usr/bin:/bin" \
   ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk" ANDROID_AVD_HOME="$avd" \
   bash -s -- "$lab" <<'GUEST_SCRIPT'
 set -euo pipefail
-test -r /dev/kvm && test -w /dev/kvm
+test -r /dev/kvm
+test -w /dev/kvm
+emulator -accel-check
 adb start-server >/dev/null
 emulator -avd iqt_lifecycle_lab -no-window -no-audio -no-snapshot -wipe-data \
   -no-boot-anim -gpu swiftshader_indirect -accel on >"$1/emulator.log" 2>&1 &
