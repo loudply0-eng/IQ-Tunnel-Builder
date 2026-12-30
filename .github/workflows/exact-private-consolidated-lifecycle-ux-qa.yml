@@ -61,7 +61,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: loudply0-eng/IQ-Tunnel
-          ref: 6c6472964d01e24e3ee4462ce4e8db6ccdfb87d9
+          ref: 68c8fe655eb37b86f69b011f325f6f4ed367f232
           ssh-key: ${{ secrets.IQT_QA_SOURCE_DEPLOY_KEY }}
           path: private-source
           persist-credentials: false
@@ -71,7 +71,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git -C private-source rev-parse HEAD)" = "6c6472964d01e24e3ee4462ce4e8db6ccdfb87d9"
+          test "$(git -C private-source rev-parse HEAD)" = "68c8fe655eb37b86f69b011f325f6f4ed367f232"
           cmp -s public-source/pubspec.lock private-source/pubspec.lock
           cmp -s public-source/packages/iqtunnel_xray/pubspec.yaml private-source/packages/iqtunnel_xray/pubspec.yaml
       - name: Network-isolated Dart integration analysis and synthetic regression only
@@ -101,15 +101,15 @@ jobs:
             echo "QA offline dependency resolution failed (private output withheld)"
             exit 1
           fi
-          if ! entry flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings lib/main.dart lib/vpn/beginner_guide_page.dart lib/vpn/local_catalog_preview_page.dart test/vpn/beginner_guide_page_test.dart test/vpn/local_catalog_preview_page_test.dart; then
+          if ! entry flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings lib/main.dart lib/vpn/beginner_guide_page.dart lib/vpn/local_catalog_preview_page.dart lib/vpn/notification_profile_picker_page.dart test/vpn/beginner_guide_page_test.dart test/vpn/local_catalog_preview_page_test.dart test/vpn/notification_profile_picker_page_test.dart; then
             echo "QA static analysis failed (private output withheld)"
             exit 1
           fi
-          if ! entry flutter test --no-pub test/vpn/beginner_guide_page_test.dart test/vpn/local_catalog_preview_page_test.dart; then
+          if ! entry flutter test --no-pub test/vpn/beginner_guide_page_test.dart test/vpn/local_catalog_preview_page_test.dart test/vpn/notification_profile_picker_page_test.dart; then
             echo "QA mock guide/catalog navigation tests failed (private output withheld)"
             exit 1
           fi
-          echo "QA exact private revision: offline static analysis and synthetic guide/catalog navigation tests passed."
+          echo "QA exact private revision: offline static analysis and synthetic guide/catalog/picker navigation tests passed."
       - name: Extract exact corrected methods and run fake Kotlin sinks with no external network
         working-directory: private-source
         shell: bash
@@ -161,13 +161,13 @@ jobs:
             echo "Notification fake-platform test failed (private details withheld)"
             exit 1
           fi
-          for name in explicit_immutable_open_stop no_foreign_launcher legacy_no_mutable_actions; do
+          for name in explicit_immutable_open_stop explicit_picker_boolean_only no_foreign_launcher legacy_no_mutable_actions; do
             marker="NOTIFICATION_RESULT: $name=PASS"
             test "$(grep -Fxc "$marker" "$lab/notification-test.log")" -eq 1
             printf '%s\n' "$marker"
           done
           test "$(grep -Fxc NOTIFICATION_ACCEPTED "$lab/notification-test.log")" -eq 1
-          echo "NOTIFICATION_ACCEPTED: 3 exact-method fake-platform receipts; no actual Android notification or service action executed"
+          echo "NOTIFICATION_ACCEPTED: 4 exact-method fake-platform receipts; no actual Android notification or service action executed"
       - name: Remove private workspace
         if: always()
         shell: bash
