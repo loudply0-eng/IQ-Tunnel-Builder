@@ -1,6 +1,6 @@
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:iqtunnel_xray/vpn/provider_subscription_parser.dart';
+import 'package:iq_tunnel/vpn/provider_subscription_parser.dart';
 
 void main() {
   const link = 'vless://test-uuid@example.org:443?security=tls#Server';
@@ -13,7 +13,7 @@ void main() {
     expect(ProviderSubscriptionParser.parse(json), [link]);
   });
   test('base64 subscription accepts links', () {
-    final encoded = base64.encode(utf8.encode('$link\\n'));
+    final encoded = base64.encode(utf8.encode('$link\n'));
     expect(ProviderSubscriptionParser.parse(encoded), [link]);
   });
   test('rejects invalid scheme', () {
