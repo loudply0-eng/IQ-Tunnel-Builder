@@ -1,0 +1,99 @@
+# Review-only private source qualification; no APK, Android service, transport or publish.
+name: IQ Tunnel exact original connection entrypoint baseline QA
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_qa:
+        description: Run original negative-control and positive-control synthetic baseline only
+        type: boolean
+        default: false
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: iq-tunnel-exact-private-original-entrypoint-qa
+  cancel-in-progress: false
+jobs:
+  exact-component-qa:
+    if: ${{ github.repository_id == '1466202773' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.confirm_qa == true }}
+    environment: iq-tunnel-qa
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Verify installed official runner compiler and JDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v kotlinc
+          command -v java
+          kotlinc -version
+          java -version
+      - name: Checkout exact private candidate with existing read-only QA key
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: loudply0-eng/IQ-Tunnel
+          ref: 3e53469086bd8d534fd81f93206ffd7736add191
+          ssh-key: ${{ secrets.IQT_QA_SOURCE_DEPLOY_KEY }}
+          path: private-source
+          persist-credentials: false
+          show-progress: false
+          submodules: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /packages/iqtunnel_xray/android/src/main/kotlin/com/iqtunnel/xray/IqTunnelXrayPlugin.kt
+            /qa/native-callback-entrypoint/OriginalEntrypointBaseline.template
+            /qa/native-callback-entrypoint/extract_original.py
+      - name: Verify exact candidate and three fixture/source paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C private-source rev-parse HEAD)" = "3e53469086bd8d534fd81f93206ffd7736add191"
+          test -f private-source/packages/iqtunnel_xray/android/src/main/kotlin/com/iqtunnel/xray/IqTunnelXrayPlugin.kt
+          test -f private-source/qa/native-callback-entrypoint/OriginalEntrypointBaseline.template
+          test -f private-source/qa/native-callback-entrypoint/extract_original.py
+          test "$(git -C private-source hash-object packages/iqtunnel_xray/android/src/main/kotlin/com/iqtunnel/xray/IqTunnelXrayPlugin.kt)" = "406f9e761a2957fafdbd1043212a3a8cb3e046f6"
+      - name: Extract exact original methods and run fake Kotlin sinks with no external network
+        working-directory: private-source
+        shell: bash
+        run: |
+          set -euo pipefail
+          lab="$(mktemp -d "$RUNNER_TEMP/iqt-component.XXXXXX")"
+          chmod 700 "$lab"
+          trap 'rm -rf -- "$lab"' EXIT
+          entry() {
+            sudo -n unshare --net -- bash -c '
+              set -euo pipefail
+              ip link set dev lo up
+              test "$(ip -o link show | wc -l)" -eq 1
+              test -z "$(ip -4 route show default)"
+              test -z "$(ip -6 route show default)"
+              uid="$1"; gid="$2"; home="$3"; path="$4"; java_home="$5"; shift 5
+              exec setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs                 env -i HOME="$home" PATH="$path" JAVA_HOME="$java_home" "$@"
+            ' _ "$(id -u)" "$(id -g)" "$HOME" "$PATH" "${JAVA_HOME:?JDK required}" "$@"
+          }
+          if ! entry timeout 30 python3 qa/native-callback-entrypoint/extract_original.py packages/iqtunnel_xray/android/src/main/kotlin/com/iqtunnel/xray/IqTunnelXrayPlugin.kt qa/native-callback-entrypoint/OriginalEntrypointBaseline.template "$lab/OriginalEntrypointBaseline.kt" >"$lab/extract.log" 2>&1; then
+            echo "Exact source extraction failed (private details withheld)"
+            exit 1
+          fi
+          if ! entry timeout 180 kotlinc "$lab/OriginalEntrypointBaseline.kt" -jvm-target 11 -include-runtime -d "$lab/baseline.jar" >"$lab/compile.log" 2>&1; then
+            echo "Kotlin compile failed (private details withheld)"
+            exit 1
+          fi
+          test -s "$lab/baseline.jar"
+          if ! entry timeout 60 java -jar "$lab/baseline.jar" >"$lab/test.log" 2>&1; then
+            echo "Original baseline fixture failed (private details withheld)"
+            exit 1
+          fi
+          for name in original_direct_retry_overwrites original_duplicate_consent_starts_twice original_start_failure_retains_callback original_consent_launch_failure_retains_busy original_normal_denial_and_recovery; do
+            marker="ORIGINAL_ENTRYPOINT_RESULT: $name=PASS"
+            test "$(grep -Fxc "$marker" "$lab/test.log")" -eq 1
+            printf '%s\n' "$marker"
+          done
+          test "$(grep -Fxc ORIGINAL_ENTRYPOINT_BASELINE_ACCEPTED "$lab/test.log")" -eq 1
+          echo "ORIGINAL_ENTRYPOINT_BASELINE_ACCEPTED: 5 exact-method fake-sink receipts, four defect-reproduction controls; no APK or live VPN"
+      - name: Remove private workspace
+        if: always()
+        shell: bash
+        run: rm -rf -- "$GITHUB_WORKSPACE/private-source"
+# No build/sign/publish/upload-artifact. Existing owner gate required, no secret changes.
+# Only three original connection method bodies and synthetic platform stubs are compiled; no actual app.
