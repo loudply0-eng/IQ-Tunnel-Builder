@@ -1,0 +1,159 @@
+# REVIEW-ONLY PROPOSAL. Do not merge or dispatch before explicit source QA approval.
+# Dedicated non-production environment iq-tunnel-qa was verified:
+# main branch only, owner required reviewer, admin bypass disabled, no environment secrets.
+# Use only the existing owner-authorized read-only QA checkout key.
+# No app source from the private repository is printed or uploaded.
+name: IQ Tunnel consolidated private lifecycle and UX QA
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_qa:
+        description: Run consolidated offline corrected lifecycle and guide integration checks
+        type: boolean
+        default: false
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iq-tunnel-consolidated-private-lifecycle-ux-qa
+  cancel-in-progress: false
+
+jobs:
+  exact-qa:
+    if: ${{ github.repository_id == '1466202773' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.confirm_qa == true }}
+    environment: iq-tunnel-qa
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CI: 'true'
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+      DART_SUPPRESS_ANALYTICS: 'true'
+    steps:
+      - name: Checkout exact reviewed public package metadata
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: cc38cc82fa227c11236da2bf38d840b178b87a34
+          path: public-source
+          persist-credentials: false
+          show-progress: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: '3.50.0'
+          cache: false
+      - name: Verify installed Kotlin and JDK before private checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v kotlinc
+          command -v java
+          kotlinc -version
+          java -version
+      - name: Prepare public dependency cache before private checkout
+        working-directory: public-source
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter precache --linux
+          flutter pub get --enforce-lockfile
+      - name: Checkout exact private preservation revision with existing QA read-only key
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: loudply0-eng/IQ-Tunnel
+          ref: 01a169f63f4ca8e36e7649087c12acfcc1a0d7eb
+          ssh-key: ${{ secrets.IQT_QA_SOURCE_DEPLOY_KEY }}
+          path: private-source
+          persist-credentials: false
+          show-progress: false
+          submodules: false
+      - name: Verify revision and matching dependency metadata without displaying code
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C private-source rev-parse HEAD)" = "01a169f63f4ca8e36e7649087c12acfcc1a0d7eb"
+          cmp -s public-source/pubspec.lock private-source/pubspec.lock
+          cmp -s public-source/packages/iqtunnel_xray/pubspec.yaml private-source/packages/iqtunnel_xray/pubspec.yaml
+      - name: Network-isolated Dart integration analysis and synthetic regression only
+        working-directory: private-source
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Fail closed if the network namespace or privilege drop is unavailable.
+          # Nothing from private source is emitted to these public logs.
+          log="$(mktemp "$RUNNER_TEMP/iqt-private-qa.XXXXXX")"
+          chmod 600 "$log"
+          trap 'rm -f "$log"' EXIT
+          entry() {
+            sudo -n unshare --net -- bash -c '
+              set -euo pipefail
+              ip link set dev lo up
+              test "$(ip -o link show | wc -l)" -eq 1
+              test -z "$(ip -4 route show default)"
+              test -z "$(ip -6 route show default)"
+              uid="$1"; gid="$2"; home="$3"; path="$4"; cache="$5"; shift 5
+              exec setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs \
+                env HOME="$home" PATH="$path" PUB_CACHE="$cache" \
+                CI=true FLUTTER_SUPPRESS_ANALYTICS=true DART_SUPPRESS_ANALYTICS=true "$@"
+            ' _ "$(id -u)" "$(id -g)" "$HOME" "$PATH" "${PUB_CACHE:-$HOME/.pub-cache}" "$@" >"$log" 2>&1
+          }
+          if ! entry flutter pub get --offline --enforce-lockfile; then
+            echo "QA offline dependency resolution failed (private output withheld)"
+            exit 1
+          fi
+          if ! entry flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings lib/main.dart lib/vpn/beginner_guide_page.dart lib/vpn/local_catalog_preview_page.dart test/vpn/beginner_guide_page_test.dart test/vpn/local_catalog_preview_page_test.dart; then
+            echo "QA static analysis failed (private output withheld)"
+            exit 1
+          fi
+          if ! entry flutter test --no-pub test/vpn/beginner_guide_page_test.dart test/vpn/local_catalog_preview_page_test.dart; then
+            echo "QA mock guide/catalog navigation tests failed (private output withheld)"
+            exit 1
+          fi
+          echo "QA exact private revision: offline static analysis and synthetic guide/catalog navigation tests passed."
+      - name: Extract exact corrected methods and run fake Kotlin sinks with no external network
+        working-directory: private-source
+        shell: bash
+        run: |
+          set -euo pipefail
+          lab="$(mktemp -d "$RUNNER_TEMP/iqt-component.XXXXXX")"
+          chmod 700 "$lab"
+          trap 'rm -rf -- "$lab"' EXIT
+          entry() {
+            sudo -n unshare --net -- bash -c '
+              set -euo pipefail
+              ip link set dev lo up
+              test "$(ip -o link show | wc -l)" -eq 1
+              test -z "$(ip -4 route show default)"
+              test -z "$(ip -6 route show default)"
+              uid="$1"; gid="$2"; home="$3"; path="$4"; java_home="$5"; shift 5
+              exec setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs                 env -i HOME="$home" PATH="$path" JAVA_HOME="$java_home" "$@"
+            ' _ "$(id -u)" "$(id -g)" "$HOME" "$PATH" "${JAVA_HOME:?JDK required}" "$@"
+          }
+          if ! entry timeout 30 python3 qa/native-callback-entrypoint/extract_corrected.py packages/iqtunnel_xray/android/src/main/kotlin/com/iqtunnel/xray/IqTunnelXrayPlugin.kt packages/iqtunnel_xray/android/src/main/kotlin/com/iqtunnel/xray/IqTunnelVpnService.kt packages/iqtunnel_xray/android/src/main/kotlin/com/iqtunnel/xray/VpnConsentRequestIds.kt qa/native-callback-entrypoint/CorrectedEntrypointAcceptance.template "$lab/CorrectedEntrypointAcceptance.kt" >"$lab/extract.log" 2>&1; then
+            echo "Exact source extraction failed (private details withheld)"
+            exit 1
+          fi
+          if ! entry timeout 180 kotlinc "$lab/CorrectedEntrypointAcceptance.kt" packages/iqtunnel_xray/android/src/main/kotlin/com/iqtunnel/xray/VpnConsentRequestIds.kt -jvm-target 11 -include-runtime -d "$lab/baseline.jar" >"$lab/compile.log" 2>&1; then
+            echo "Kotlin compile failed (private details withheld)"
+            exit 1
+          fi
+          test -s "$lab/baseline.jar"
+          if ! entry timeout 60 java -jar "$lab/baseline.jar" >"$lab/test.log" 2>&1; then
+            echo "Corrected entrypoint fixture failed (private details withheld)"
+            exit 1
+          fi
+          for name in direct_busy_and_recovery duplicate_consent_grant_ignored start_exception_releases_ownership consent_exception_releases_ownership stale_plugin_callback_ignored normal_denial_and_recovery exact_service_terminal_reentrant_and_stale engine_detach_stale_consent_rejected activity_detach_releases_consent_without_alias engine_detach_native_terminal_drain; do
+            marker="CORRECTED_ENTRYPOINT_RESULT: $name=PASS"
+            test "$(grep -Fxc "$marker" "$lab/test.log")" -eq 1
+            printf '%s\n' "$marker"
+          done
+          test "$(grep -Fxc CORRECTED_ENTRYPOINT_ACCEPTED "$lab/test.log")" -eq 1
+          echo "CORRECTED_ENTRYPOINT_ACCEPTED: 10 corrected exact-method fake-sink receipts; no APK or live VPN"
+      - name: Remove private workspace
+        if: always()
+        shell: bash
+        run: rm -rf -- "$GITHUB_WORKSPACE/private-source"
+# No build/signing/publishing/upload-artifact; no traffic probes or real VPN.
+# The workflow has no push, pull_request, schedule, or repository_dispatch event.
+# Public dependency setup uses ordinary CI network before private checkout.
+# Test commands run with no network interface except the isolated loopback.
