@@ -113,6 +113,8 @@ jobs:
           PY
       - name: Apply IQ Tunnel branding
         run: python3 tool/apply_android_branding.py
+      - name: Install read-only tunnel capability bridge
+        run: python3 tool/install_tunnel_capability_bridge.py
       - name: Add APK installer handoff permission
         run: |
           python3 - <<'PY'
