@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       confirm_qa:
-        description: Run consolidated offline corrected lifecycle and guide integration checks
+        description: Run consolidated offline lifecycle, guide and notification checks
         type: boolean
         default: false
         required: true
@@ -61,7 +61,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: loudply0-eng/IQ-Tunnel
-          ref: 01a169f63f4ca8e36e7649087c12acfcc1a0d7eb
+          ref: 6c6472964d01e24e3ee4462ce4e8db6ccdfb87d9
           ssh-key: ${{ secrets.IQT_QA_SOURCE_DEPLOY_KEY }}
           path: private-source
           persist-credentials: false
@@ -71,7 +71,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git -C private-source rev-parse HEAD)" = "01a169f63f4ca8e36e7649087c12acfcc1a0d7eb"
+          test "$(git -C private-source rev-parse HEAD)" = "6c6472964d01e24e3ee4462ce4e8db6ccdfb87d9"
           cmp -s public-source/pubspec.lock private-source/pubspec.lock
           cmp -s public-source/packages/iqtunnel_xray/pubspec.yaml private-source/packages/iqtunnel_xray/pubspec.yaml
       - name: Network-isolated Dart integration analysis and synthetic regression only
@@ -149,6 +149,25 @@ jobs:
           done
           test "$(grep -Fxc CORRECTED_ENTRYPOINT_ACCEPTED "$lab/test.log")" -eq 1
           echo "CORRECTED_ENTRYPOINT_ACCEPTED: 10 corrected exact-method fake-sink receipts; no APK or live VPN"
+          if ! entry timeout 30 python3 qa/native-callback-entrypoint/extract_notification.py packages/iqtunnel_xray/android/src/main/kotlin/com/iqtunnel/xray/IqTunnelVpnService.kt qa/native-callback-entrypoint/NotificationAcceptance.template "$lab/NotificationAcceptance.kt" >"$lab/notification-extract.log" 2>&1; then
+            echo "Notification source extraction failed (private details withheld)"
+            exit 1
+          fi
+          if ! entry timeout 180 kotlinc "$lab/NotificationAcceptance.kt" -jvm-target 11 -include-runtime -d "$lab/notification.jar" >"$lab/notification-compile.log" 2>&1; then
+            echo "Notification compile failed (private details withheld)"
+            exit 1
+          fi
+          if ! entry timeout 60 java -jar "$lab/notification.jar" >"$lab/notification-test.log" 2>&1; then
+            echo "Notification fake-platform test failed (private details withheld)"
+            exit 1
+          fi
+          for name in explicit_immutable_open_stop no_foreign_launcher legacy_no_mutable_actions; do
+            marker="NOTIFICATION_RESULT: $name=PASS"
+            test "$(grep -Fxc "$marker" "$lab/notification-test.log")" -eq 1
+            printf '%s\n' "$marker"
+          done
+          test "$(grep -Fxc NOTIFICATION_ACCEPTED "$lab/notification-test.log")" -eq 1
+          echo "NOTIFICATION_ACCEPTED: 3 exact-method fake-platform receipts; no actual Android notification or service action executed"
       - name: Remove private workspace
         if: always()
         shell: bash
