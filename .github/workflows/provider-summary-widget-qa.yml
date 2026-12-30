@@ -1,0 +1,62 @@
+name: IQ Tunnel isolated provider summary and premium preview QA
+on:
+  push:
+    branches:
+      - qa/iq-premium-preview-20261230
+    paths:
+      - '.github/workflows/provider-summary-widget-qa.yml'
+      - 'lib/vpn/provider_catalog_summary.dart'
+      - 'lib/vpn/iq_premium_preview.dart'
+      - 'test/vpn/provider_catalog_summary_test.dart'
+      - 'test/vpn/iq_premium_preview_test.dart'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iq-tunnel-local-widget-qa
+  cancel-in-progress: false
+
+jobs:
+  local-widgets:
+    if: ${{ github.repository_id == '1466202773' && github.ref == 'refs/heads/qa/iq-premium-preview-20261230' && github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CI: 'true'
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+      DART_SUPPRESS_ANALYTICS: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: '3.50.0'
+          cache: false
+      - name: Prepare public dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter precache --linux
+          flutter pub get --enforce-lockfile
+      - name: Run only three synthetic local widget cases offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The network namespace MUST be available. Tests never probe any endpoint.
+          # Flutter and its test process run again as the unprivileged runner.
+          sudo -n unshare --net -- bash -c '
+            set -euo pipefail
+            # Flutter test harness uses local IPC over loopback; no other link is allowed.
+            ip link set dev lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            test -z "$(ip -4 route show default)"
+            test -z "$(ip -6 route show default)"
+            exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs \
+              env HOME="$3" PATH="$4" PUB_CACHE="$5" \
+              CI=true FLUTTER_SUPPRESS_ANALYTICS=true DART_SUPPRESS_ANALYTICS=true \
+              flutter test --no-pub --reporter expanded test/vpn/provider_catalog_summary_test.dart test/vpn/iq_premium_preview_test.dart
+          ' _ "$(id -u)" "$(id -g)" "$HOME" "$PATH" "${PUB_CACHE:-$HOME/.pub-cache}"
+# No native build, private checkout, credentials, upload, signing or release.
