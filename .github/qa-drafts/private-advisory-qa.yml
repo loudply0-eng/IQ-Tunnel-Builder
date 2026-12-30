@@ -2,7 +2,7 @@
 # Do not move into workflows until owner approves exact draft and verifies
 # existing dedicated non-production QA environment (main-only, required
 # trusted reviewer, no administrator bypass) and existing read-only QA key.
-# This proposal assumes environment iq-tunnel-qa, not yet verified.
+# This proposal assumes environment iq-tunnel-qa, confirmed absent; do not activate until owner-approved protected QA environment exists.
 name: IQ Tunnel exact private traffic advisory QA
 on:
   workflow_dispatch:
@@ -34,7 +34,7 @@ jobs:
       - name: Checkout exact reviewed public package metadata
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 9b842e4c70b2b9c2987bd3943fa5f4013a103a34
+          ref: cc38cc82fa227c11236da2bf38d840b178b87a34
           path: public-source
           persist-credentials: false
           show-progress: false
@@ -53,7 +53,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: loudply0-eng/IQ-Tunnel
-          ref: 201bc52b6e160a4515245648167f30b8b56f9d95
+          ref: c6a6a48c27513d5b3d30547e18d40ca64bccfc77
           ssh-key: ${{ secrets.IQT_QA_SOURCE_DEPLOY_KEY }}
           path: private-source
           persist-credentials: false
@@ -63,7 +63,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git -C private-source rev-parse HEAD)" = "201bc52b6e160a4515245648167f30b8b56f9d95"
+          test "$(git -C private-source rev-parse HEAD)" = "c6a6a48c27513d5b3d30547e18d40ca64bccfc77"
           cmp -s public-source/pubspec.lock private-source/pubspec.lock
           cmp -s public-source/packages/iqtunnel_xray/pubspec.yaml private-source/packages/iqtunnel_xray/pubspec.yaml
       - name: Network-isolated Dart integration analysis and synthetic regression only
@@ -77,21 +77,28 @@ jobs:
           chmod 600 "$log"
           trap 'rm -f "$log"' EXIT
           entry() {
-            sudo -n unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups \
-              env HOME="$HOME" PATH="$PATH" PUB_CACHE="${PUB_CACHE:-$HOME/.pub-cache}" \
-              CI=true FLUTTER_SUPPRESS_ANALYTICS=true DART_SUPPRESS_ANALYTICS=true \
-              "$@" >"$log" 2>&1
+            sudo -n unshare --net -- bash -c '
+              set -euo pipefail
+              ip link set dev lo up
+              test "$(ip -o link show | wc -l)" -eq 1
+              test -z "$(ip -4 route show default)"
+              test -z "$(ip -6 route show default)"
+              uid="$1"; gid="$2"; home="$3"; path="$4"; cache="$5"; shift 5
+              exec setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs \
+                env HOME="$home" PATH="$path" PUB_CACHE="$cache" \
+                CI=true FLUTTER_SUPPRESS_ANALYTICS=true DART_SUPPRESS_ANALYTICS=true "$@"
+            ' _ "$(id -u)" "$(id -g)" "$HOME" "$PATH" "${PUB_CACHE:-$HOME/.pub-cache}" "$@" >"$log" 2>&1
           }
           if ! entry flutter pub get --offline --enforce-lockfile; then
             echo "QA offline dependency resolution failed (private output withheld)"
             exit 1
           fi
-          if ! entry flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings lib/main.dart lib/vpn/tunnel_traffic_health_monitor.dart test/vpn/tunnel_traffic_health_monitor_test.dart; then
+          if ! entry flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings lib/main.dart lib/vpn/libxray_vpn_engine.dart lib/vpn/tunnel_traffic_health_monitor.dart lib/vpn/https_endpoint_result.dart test/vpn/https_endpoint_adapter_integration_test.dart; then
             echo "QA static analysis failed (private output withheld)"
             exit 1
           fi
-          if ! entry flutter test --no-pub test/vpn/tunnel_traffic_health_monitor_test.dart; then
-            echo "QA synthetic diagnostic test failed (private output withheld)"
+          if ! entry flutter test --no-pub test/vpn/https_endpoint_adapter_integration_test.dart; then
+            echo "QA mock adapter integration test failed (private output withheld)"
             exit 1
           fi
           echo "QA exact private revision: offline static analysis and synthetic diagnostic tests passed."
