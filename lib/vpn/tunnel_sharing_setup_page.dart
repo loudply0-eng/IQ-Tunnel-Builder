@@ -87,6 +87,17 @@ class _TunnelSharingSetupPageState extends State<TunnelSharingSetupPage> {
             child: Text(inspecting ? 'جاري الفحص...' : 'فحص صلاحيات الجهاز'),
           ),
           Text(capabilityDiagnostic),
+          OutlinedButton(
+            onPressed: () async {
+              final granted = await const TunnelPrivilegeProbe().requestShizukuPermission();
+              if (!mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                content: Text(granted ? 'تم منح صلاحية Shizuku' : 'تعذر منح الصلاحية؛ تأكد من تشغيل Shizuku'),
+              ));
+              await inspectCapabilities();
+            },
+            child: const Text('طلب صلاحية Shizuku'),
+          ),
           SwitchListTile(
             title: const Text('تم ضبط البروكسي على الجهاز المستلم'),
             value: proxyConfigured,
