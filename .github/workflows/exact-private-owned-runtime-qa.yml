@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   qa:
-    if: ${{ github.repository_id == '1466202773' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.confirm_qa == true }}
+    if: ${{ github.repository_id == '1466202773' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.confirm_qa == true && github.actor_id == '277810005' && github.actor == 'loudply0-eng' && github.triggering_actor == 'loudply0-eng' && github.run_attempt == '1' && github.ref_protected == true }}
     environment: iq-tunnel-qa
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -23,13 +23,28 @@ jobs:
       CI: 'true'
       FLUTTER_SUPPRESS_ANALYTICS: 'true'
       DART_SUPPRESS_ANALYTICS: 'true'
+      IQT_RUN_DIR: iqt-owned-runtime-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
+      - name: Establish run-owned disposable workspace and laboratory
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$IQT_RUN_DIR" = "iqt-owned-runtime-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          for base in "$GITHUB_WORKSPACE" "$RUNNER_TEMP"; do
+            test -d "$base" && test ! -L "$base"
+            test "$(realpath -e -- "$base")" = "$base"
+            path="$base/$IQT_RUN_DIR"
+            mkdir -m 700 -- "$path"
+            printf '%s:%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >"$path/.iqt-runtime-owner"
+          done
       - name: Checkout fixed trusted public dependency warmup source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: loudply0-eng/IQ-Tunnel-Builder
           ref: 3019d9ec4fd916ac8ec8857ddada420ab327096c
-          path: public-prewarm
+          path: ${{ env.IQT_RUN_DIR }}/public-prewarm
           persist-credentials: false
           show-progress: false
           submodules: false
@@ -45,7 +60,7 @@ jobs:
           cache: false
       - name: Build pinned public native AAR and warm exact dependency graph
         shell: bash
-        working-directory: public-prewarm
+        working-directory: ${{ env.IQT_RUN_DIR }}/public-prewarm
         env:
           LIBXRAY_GOMOBILE_VERSION: v0.0.0-20261011034528-197770444867
           LIBXRAY_ANDROID_API: '21'
@@ -53,8 +68,10 @@ jobs:
           set -euo pipefail
           PUBLIC="$PWD"
           test "$(git rev-parse HEAD)" = 3019d9ec4fd916ac8ec8857ddada420ab327096c
-          LAB="$RUNNER_TEMP/iqt-owned-runtime"
-          mkdir -m 700 "$LAB"
+          LAB="$RUNNER_TEMP/$IQT_RUN_DIR"
+          test -d "$LAB" && test ! -L "$LAB"
+          test -f "$LAB/.iqt-runtime-owner" && test ! -L "$LAB/.iqt-runtime-owner"
+          cmp -s -- "$LAB/.iqt-runtime-owner" <(printf '%s:%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT")
           export PUB_CACHE="$LAB/pub-cache" GRADLE_USER_HOME="$LAB/gradle" GRADLE_OPTS="-Dorg.gradle.daemon=false"
           mkdir "$PUB_CACHE" "$GRADLE_USER_HOME"
           flutter config --no-analytics
@@ -151,7 +168,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
-          path: runtime-fixture
+          path: ${{ env.IQT_RUN_DIR }}/runtime-fixture
           persist-credentials: false
           show-progress: false
           submodules: false
@@ -164,8 +181,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          LAB="$RUNNER_TEMP/iqt-owned-runtime"
-          F="$GITHUB_WORKSPACE/runtime-fixture/qa/owned-runtime"
+          LAB="$RUNNER_TEMP/$IQT_RUN_DIR"
+          F="$GITHUB_WORKSPACE/$IQT_RUN_DIR/runtime-fixture/qa/owned-runtime"
           test "$(git hash-object "$F/gateway.py")" = 039eac47599857c85c0c6366928f13a19fcacf3b
           test "$(git hash-object "$F/CandidateProbe.java")" = 9ed4b6c2dc6d250ae5ba874be27774a4dac91243
           test "$(git hash-object "$F/AndroidManifest.xml")" = 37abc5fefcff56ee3954a838153e0ee2ff649be4
@@ -206,7 +223,7 @@ jobs:
           repository: loudply0-eng/IQ-Tunnel
           ref: e06083151a27e3476e2eadaee992065c2a4e1e42
           ssh-key: ${{ secrets.IQT_QA_SOURCE_DEPLOY_KEY }}
-          path: private-source
+          path: ${{ env.IQT_RUN_DIR }}/private-source
           persist-credentials: false
           show-progress: false
           submodules: false
@@ -214,10 +231,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          LAB="$RUNNER_TEMP/iqt-owned-runtime"
-          PUBLIC="$GITHUB_WORKSPACE/public-prewarm"
-          SRC="$GITHUB_WORKSPACE/private-source"
-          FIXTURE="$GITHUB_WORKSPACE/runtime-fixture/qa/owned-runtime"
+          LAB="$RUNNER_TEMP/$IQT_RUN_DIR"
+          PUBLIC="$GITHUB_WORKSPACE/$IQT_RUN_DIR/public-prewarm"
+          SRC="$GITHUB_WORKSPACE/$IQT_RUN_DIR/private-source"
+          FIXTURE="$GITHUB_WORKSPACE/$IQT_RUN_DIR/runtime-fixture/qa/owned-runtime"
           test "$(git -C "$SRC" rev-parse HEAD)" = e06083151a27e3476e2eadaee992065c2a4e1e42
           test "$(git -C "$PUBLIC" rev-parse HEAD)" = 3019d9ec4fd916ac8ec8857ddada420ab327096c
           test -d "$LAB/platform"
@@ -316,7 +333,8 @@ jobs:
 
 
           # From this point the actual complete APK and test client run only in the
-          # disposable host-loopback namespace. No public DNS redirection or OTA request.
+          # disposable host-loopback namespace. No public DNS redirection; verified isolation
+          # prevents external IP egress but does not assert absence of background attempts.
           adb start-server </dev/null >/dev/null
           emulator -avd iqt_owned_runtime -no-window -no-audio -no-snapshot -wipe-data -no-boot-anim -gpu swiftshader_indirect -accel on </dev/null >"$lab/emulator.log" 2>&1 &
           emu_pid=$!
@@ -427,5 +445,29 @@ jobs:
       - name: Remove all private source, probe and build products
         if: always()
         shell: bash
-        run: rm -rf -- "$GITHUB_WORKSPACE/private-source" "$GITHUB_WORKSPACE/public-prewarm" "$GITHUB_WORKSPACE/runtime-fixture" "$RUNNER_TEMP/iqt-owned-runtime"
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$IQT_RUN_DIR" = "iqt-owned-runtime-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          clean_owned() {
+            base="$1"
+            path="$base/$IQT_RUN_DIR"
+            # Never remove an existing unfamiliar or symlinked path.
+            if test ! -e "$path" && test ! -L "$path"; then return 0; fi
+            if ! test -d "$base" || test -L "$base" ||
+               ! test "$(realpath -e -- "$base")" = "$base" ||
+               ! test -d "$path" || test -L "$path" ||
+               ! test "$(realpath -e -- "$path")" = "$path" ||
+               ! test -f "$path/.iqt-runtime-owner" || test -L "$path/.iqt-runtime-owner" ||
+               ! cmp -s -- "$path/.iqt-runtime-owner" <(printf '%s:%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"); then
+              echo 'FAIL: refusing cleanup of unverified runtime path'
+              return 1
+            fi
+            rm -rf -- "$path"
+          }
+          failed=0
+          clean_owned "$GITHUB_WORKSPACE" || failed=1
+          clean_owned "$RUNNER_TEMP" || failed=1
+          test "$failed" = 0
 # No private source upload, no real profile, no carrier, no production signer, no publication or actual device install.
