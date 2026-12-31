@@ -856,7 +856,8 @@ class _SettingsPageState extends State<SettingsPage> {
                         radius: 9,
                         backgroundColor: palette.color,
                         child: selected
-                            ? const Icon(Icons.check, size: 12, color: Colors.white)
+                            ? Icon(Icons.check, size: 12,
+                                color: appThemePaletteCheckColor(palette.color))
                             : null,
                       ),
                       label: Text(isArabic ? palette.labelAr : palette.labelEn),
