@@ -231,9 +231,40 @@ jobs:
           # Default ephemeral debug certificate from this disposable runner; never a production key.
           test -f "$HOME/.android/debug.keystore"
           test_cert="$(keytool -exportcert -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass android 2>/dev/null | sha256sum | cut -d' ' -f1)"
-          test "${#test_cert}" -eq 64
-          test "$test_cert" != cc96499ac23bf3a9101b2a7cc7d19feef852e61a5902860abe15218a8968b017
-          grep -Fqx "Signer #1 certificate SHA-256 digest: $test_cert" "$lab/verify_test_signature.log"
+          if ! python3 - "$lab/verify_test_signature.log" "$test_cert" >"$lab/signer_gate.log" 2>&1 <<'PY_CERT'
+          import re
+          import sys
+          from pathlib import Path
+
+          PRODUCTION = "cc96499ac23bf3a9101b2a7cc7d19feef852e61a5902860abe15218a8968b017"
+
+          def verify_signer(text, expected):
+              if re.fullmatch(r"[0-9a-fA-F]{64}", expected) is None:
+                  return False
+              expected = expected.lower()
+              if expected == PRODUCTION:
+                  return False
+              lines = text.splitlines()
+              # Fail closed on any reported signer other than the unique expected #1.
+              signer_lines = [line for line in lines if re.match(r"^\s*signer\s*#", line, re.IGNORECASE)]
+              if not signer_lines or any(re.fullmatch(r"Signer #1 .+", line) is None for line in signer_lines):
+                  return False
+              # Every SHA-256 certificate-digest report must be the one exact canonical line.
+              digest_lines = [line for line in lines if re.search(r"certificate\s+sha-256\s+digest", line, re.IGNORECASE)]
+              if len(digest_lines) != 1:
+                  return False
+              match = re.fullmatch(r"Signer #1 certificate SHA-256 digest: ([0-9a-fA-F]{64})", digest_lines[0])
+              return match is not None and match.group(1).lower() == expected
+
+          if __name__ == "__main__":
+              text = Path(sys.argv[1]).read_text(encoding="utf-8")
+              if not verify_signer(text, sys.argv[2]):
+                  raise SystemExit(1)
+          PY_CERT
+          then
+            echo 'FAIL: unique disposable signer digest (private details withheld)'
+            exit 1
+          fi
           echo 'PASS: package/version and disposable nonproduction certificate'
           printf 'EXACT_FULL_APP_QUALIFIED_NO_INSTALL_NO_RELEASE\n' >"$lab/receipt"
           PRIVATE
