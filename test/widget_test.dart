@@ -167,6 +167,8 @@ void main() {
     );
 
     expect(find.text('حول IQ Tunnel'), findsOneWidget);
+    expect(Directionality.of(tester.element(find.text('حول IQ Tunnel'))),
+        TextDirection.rtl);
     await tester.scrollUntilVisible(
       find.text('تحديثات موثّقة'),
       400,
@@ -174,5 +176,25 @@ void main() {
     );
     expect(find.text('تحديثات موثّقة'), findsOneWidget);
     expect(find.text('التراخيص مفتوحة المصدر'), findsNothing);
+  });
+
+  testWidgets('about page uses English text and LTR when requested', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: AboutAppPage(version: '1.0.9+10', isArabic: false)),
+    );
+
+    final heading = find.text('About IQ Tunnel');
+    expect(heading, findsOneWidget);
+    expect(Directionality.of(tester.element(heading)), TextDirection.ltr);
+    expect(find.text('Version 1.0.9+10'), findsOneWidget);
+    expect(find.text('حول IQ Tunnel'), findsNothing);
+    await tester.scrollUntilVisible(
+      find.text('Verified updates'),
+      400,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(find.text('Verified updates'), findsOneWidget);
+    expect(find.textContaining('Installation confirmation remains with the user.'),
+        findsOneWidget);
   });
 }
