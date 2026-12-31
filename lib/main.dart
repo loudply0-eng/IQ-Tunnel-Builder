@@ -576,87 +576,100 @@ class _IqTunnelPainter extends CustomPainter {
 }
 
 class AboutAppPage extends StatelessWidget {
-  const AboutAppPage({super.key, required this.version});
+  const AboutAppPage({super.key, required this.version, this.isArabic = true});
 
   final String version;
+  final bool isArabic;
+
+  String _text(String ar, String en) => isArabic ? ar : en;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return Scaffold(
-      appBar: AppBar(title: const Text('حول IQ Tunnel')),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560),
-            child: ListView(
-              padding: const EdgeInsets.all(22),
-              children: [
-                const SizedBox(height: 12),
-                const Center(child: _TunnelLogo(size: 124)),
-                const SizedBox(height: 16),
-                const Center(
-                  child: Text(
-                    'IQ Tunnel',
-                    style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Center(
-                  child: Text(
-                    'الإصدار $version',
-                    style: TextStyle(color: colors.onSurfaceVariant),
-                  ),
-                ),
-                const SizedBox(height: 22),
-                Text(
-                  'IQ Tunnel تطبيق VPN لنظام Android، يجمع إعدادات الاتصال وإدارة ملفات الخوادم في مكان واحد، مع الاهتمام بحماية بيانات الاتصال وسلامة التحديثات.',
-                  textAlign: TextAlign.start,
-                  style: Theme.of(context).textTheme.bodyLarge,
-                ),
-                const SizedBox(height: 20),
-                _AboutFeature(
-                  icon: Icons.link_rounded,
-                  title: 'إضافة روابط VPN',
-                  description:
-                      'إضافة روابط الخوادم والاشتراكات المتوافقة وحفظها ضمن قائمة السيرفرات.',
-                ),
-                _AboutFeature(
-                  icon: Icons.shield_outlined,
-                  title: 'اتصال عبر محرك Xray',
-                  description:
-                      'يستخدم التطبيق محرك Xray/libXray لتشغيل روابط الاتصال المدعومة.',
-                ),
-                _AboutFeature(
-                  icon: Icons.lock_outline_rounded,
-                  title: 'حماية ملفات الاتصال',
-                  description:
-                      'تُحفظ ملفات الاتصال محلياً بصيغة مشفّرة، وتُفحص بيانات التحديثات قبل تمرير ملف APK إلى مثبت Android.',
-                ),
-                _AboutFeature(
-                  icon: Icons.system_update_alt_rounded,
-                  title: 'تحديثات موثّقة',
-                  description:
-                      'يتحقق التطبيق من توقيع Ed25519 وبصمة SHA-256 قبل فتح مثبت Android. ويظل تأكيد التثبيت بيد المستخدم.',
-                ),
-                const SizedBox(height: 10),
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
+    return Directionality(
+      textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
+      child: Scaffold(
+        appBar: AppBar(title: Text(_text('حول IQ Tunnel', 'About IQ Tunnel'))),
+        body: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: ListView(
+                padding: const EdgeInsets.all(22),
+                children: [
+                  const SizedBox(height: 12),
+                  const Center(child: _TunnelLogo(size: 124)),
+                  const SizedBox(height: 16),
+                  const Center(
                     child: Text(
-                      'ملاحظة: دعم البروتوكولات والميزات يعتمد على صيغة ملف الاتصال وإصدار المحرك والخادم. بعض الإمكانات المتقدمة قد لا تكون متاحة في كل إصدار.',
+                      'IQ Tunnel',
+                      style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Center(
+                    child: Text(
+                      _text('الإصدار $version', 'Version $version'),
                       style: TextStyle(color: colors.onSurfaceVariant),
                     ),
                   ),
-                ),
-                const SizedBox(height: 24),
-                Center(
-                  child: Text(
-                    'IQ Tunnel • اتصال أوضح وتحكم أسهل',
-                    style: TextStyle(color: colors.onSurfaceVariant),
+                  const SizedBox(height: 22),
+                  Text(
+                    _text('IQ Tunnel تطبيق VPN لنظام Android، يجمع إعدادات الاتصال وإدارة ملفات الخوادم في مكان واحد، مع الاهتمام بحماية بيانات الاتصال وسلامة التحديثات.',
+                        'IQ Tunnel is a VPN app for Android that brings connection settings and server profile management together, with attention to protecting connection data and update integrity.'),
+                    textAlign: TextAlign.start,
+                    style: Theme.of(context).textTheme.bodyLarge,
                   ),
-                ),
-              ],
+                  const SizedBox(height: 20),
+                  _AboutFeature(
+                    icon: Icons.link_rounded,
+                    title: _text('إضافة روابط VPN', 'Add VPN links'),
+                    description:
+                        _text('إضافة روابط الخوادم والاشتراكات المتوافقة وحفظها ضمن قائمة السيرفرات.',
+                            'Add compatible server links and subscriptions, and save them in the server list.'),
+                  ),
+                  _AboutFeature(
+                    icon: Icons.shield_outlined,
+                    title: _text('اتصال عبر محرك Xray', 'Connection through the Xray engine'),
+                    description:
+                        _text('يستخدم التطبيق محرك Xray/libXray لتشغيل روابط الاتصال المدعومة.',
+                            'The app uses Xray/libXray to handle supported connection links.'),
+                  ),
+                  _AboutFeature(
+                    icon: Icons.lock_outline_rounded,
+                    title: _text('حماية ملفات الاتصال', 'Connection profile protection'),
+                    description:
+                        _text('تُحفظ ملفات الاتصال محلياً بصيغة مشفّرة، وتُفحص بيانات التحديثات قبل تمرير ملف APK إلى مثبت Android.',
+                            'Connection profiles are stored locally in encrypted form, and update metadata is checked before handing the APK to the Android installer.'),
+                  ),
+                  _AboutFeature(
+                    icon: Icons.system_update_alt_rounded,
+                    title: _text('تحديثات موثّقة', 'Verified updates'),
+                    description:
+                        _text('يتحقق التطبيق من توقيع Ed25519 وبصمة SHA-256 قبل فتح مثبت Android. ويظل تأكيد التثبيت بيد المستخدم.',
+                            'The app verifies the Ed25519 signature and SHA-256 digest before opening the Android installer. Installation confirmation remains with the user.'),
+                  ),
+                  const SizedBox(height: 10),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Text(
+                        _text('ملاحظة: دعم البروتوكولات والميزات يعتمد على صيغة ملف الاتصال وإصدار المحرك والخادم. بعض الإمكانات المتقدمة قد لا تكون متاحة في كل إصدار.',
+                            'Note: Protocol and feature support depends on the connection profile format and the engine and server versions. Some advanced capabilities may not be available in every release.'),
+                        style: TextStyle(color: colors.onSurfaceVariant),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  Center(
+                    child: Text(
+                      _text('IQ Tunnel • اتصال أوضح وتحكم أسهل',
+                        'IQ Tunnel • Clearer connections and easier control'),
+                      style: TextStyle(color: colors.onSurfaceVariant),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -1136,7 +1149,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Future<void> _openAbout() async {
     await Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => AboutAppPage(version: version),
+      builder: (_) => AboutAppPage(version: version, isArabic: language == 'ar'),
     ));
   }
 
