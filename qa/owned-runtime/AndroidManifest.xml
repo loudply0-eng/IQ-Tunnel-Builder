@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.example.iqtunnelruntimeqa">
+  <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="34" />
+  <uses-permission android:name="android.permission.INTERNET" />
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <queries><package android:name="com.iqtunnel.iq_tunnel" /></queries>
+  <application android:label="Synthetic IQ Runtime QA" android:allowBackup="false" android:hasCode="true" />
+  <instrumentation android:name=".CandidateProbe" android:targetPackage="org.example.iqtunnelruntimeqa" android:functionalTest="true" />
+</manifest>
