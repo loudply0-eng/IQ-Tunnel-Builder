@@ -1,5 +1,5 @@
 # Protected test-only actual Android notification acceptance. No production build.
-name: IQ Tunnel remaining exact UI and Android cold notification QA
+name: IQ Tunnel exact Android cold notification follow-up QA
 on:
   workflow_dispatch:
     inputs:
@@ -7,7 +7,7 @@ on:
         type: boolean
         required: true
         default: false
-        description: Run remaining UI and actual Android SystemUI cold picker/stop acceptance
+        description: Run only pending actual Android cold picker/stop with registration diagnostics
 permissions:
   contents: read
 concurrency:
@@ -18,7 +18,7 @@ jobs:
     if: ${{ github.repository_id == '1466202773' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.confirm_qa == true }}
     environment: iq-tunnel-qa
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 25
     env:
       CI: 'true'
       FLUTTER_SUPPRESS_ANALYTICS: 'true'
@@ -56,87 +56,29 @@ jobs:
           export ANDROID_AVD_HOME="$LAB/avd"
           mkdir -m 700 "$ANDROID_AVD_HOME"
           printf 'no\n' | "$CMDLINE/bin/avdmanager" create avd --name iqt_candidate_lab --package "$IMAGE" --force
-      - name: Checkout exact reviewed public package metadata
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: cc38cc82fa227c11236da2bf38d840b178b87a34
-          path: public-source
-          persist-credentials: false
-          show-progress: false
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
-        with:
-          flutter-version: '3.50.0'
-          cache: false
-      - name: Prepare public dependency cache before private checkout
-        working-directory: public-source
-        shell: bash
-        run: |
-          set -euo pipefail
-          flutter precache --linux
-          flutter pub get --enforce-lockfile
       - name: Checkout exact private final preservation source with existing QA read-only key
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: loudply0-eng/IQ-Tunnel
-          ref: c5518a012a1bfb230fa242035fc3088bca556b6e
+          ref: 4db8ad4be0ceeda475c9735e77a6e8f605f22a4b
           ssh-key: ${{ secrets.IQT_QA_SOURCE_DEPLOY_KEY }}
           path: private-source
           persist-credentials: false
           show-progress: false
           submodules: false
-      - name: Verify revision and matching dependency metadata without displaying code
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(git -C private-source rev-parse HEAD)" = "c5518a012a1bfb230fa242035fc3088bca556b6e"
-          cmp -s public-source/pubspec.lock private-source/pubspec.lock
-          cmp -s public-source/packages/iqtunnel_xray/pubspec.yaml private-source/packages/iqtunnel_xray/pubspec.yaml
-          # Confirm prior qualified exact native source is unchanged; do not repeat prior tests.
-          test "$(git -C private-source hash-object packages/iqtunnel_xray/android/src/main/kotlin/com/iqtunnel/xray/IqTunnelVpnService.kt)" = "43e526db77616f5625dd7e248f346a46741d86f9"
-          test "$(git -C private-source hash-object packages/iqtunnel_xray/android/src/main/kotlin/com/iqtunnel/xray/IqTunnelXrayPlugin.kt)" = "9974993cb98d0a4c42dd5b013a94a75951ac38a7"
-          test "$(git -C private-source hash-object packages/iqtunnel_xray/android/src/main/kotlin/com/iqtunnel/xray/VpnConsentRequestIds.kt)" = "717b0feac1041b10701fde53cadd8a2f21756dcb"
-      - name: Network-isolated Dart integration analysis and synthetic regression only
-        working-directory: private-source
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Fail closed if the network namespace or privilege drop is unavailable.
-          # Nothing from private source is emitted to these public logs.
-          log="$(mktemp "$RUNNER_TEMP/iqt-private-qa.XXXXXX")"
-          chmod 600 "$log"
-          trap 'rm -f "$log"' EXIT
-          entry() {
-            sudo -n unshare --net -- bash -c '
-              set -euo pipefail
-              ip link set dev lo up
-              test "$(ip -o link show | wc -l)" -eq 1
-              test -z "$(ip -4 route show default)"
-              test -z "$(ip -6 route show default)"
-              uid="$1"; gid="$2"; home="$3"; path="$4"; cache="$5"; shift 5
-              exec setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs \
-                env HOME="$home" PATH="$path" PUB_CACHE="$cache" \
-                CI=true FLUTTER_SUPPRESS_ANALYTICS=true DART_SUPPRESS_ANALYTICS=true "$@"
-            ' _ "$(id -u)" "$(id -g)" "$HOME" "$PATH" "${PUB_CACHE:-$HOME/.pub-cache}" "$@" >"$log" 2>&1
-          }
-          if ! entry flutter pub get --offline --enforce-lockfile; then
-            echo "QA offline dependency resolution failed (private output withheld)"
-            exit 1
-          fi
-          if ! entry flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings lib/main.dart lib/vpn/traffic_display_change.dart lib/vpn/game_device_diagnostics_page.dart test/vpn/traffic_display_change_test.dart test/vpn/game_device_diagnostics_page_test.dart; then
-            echo "QA static analysis failed (private output withheld)"
-            exit 1
-          fi
-          if ! entry flutter test --no-pub test/vpn/traffic_display_change_test.dart test/vpn/game_device_diagnostics_page_test.dart; then
-            echo "QA final display-efficiency and game diagnostics tests failed (private output withheld)"
-            exit 1
-          fi
-          echo "QA exact private revision: offline static analysis and synthetic display-efficiency/game diagnostics tests passed."
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /packages/iqtunnel_xray/android/src/main/kotlin/com/iqtunnel/xray/IqTunnelVpnService.kt
+            /packages/iqtunnel_xray/android/src/main/kotlin/com/iqtunnel/xray/IqTunnelXrayPlugin.kt
+            /qa/android-candidate-acceptance/AndroidManifest.xml
+            /qa/android-candidate-acceptance/CandidateInstrumentation.template
+            /qa/android-candidate-acceptance/extract_android_candidate.py
       - name: Exact private candidate compile and real isolated Android instrumentation
         shell: bash
         working-directory: private-source
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = c5518a012a1bfb230fa242035fc3088bca556b6e
+          test "$(git rev-parse HEAD)" = 4db8ad4be0ceeda475c9735e77a6e8f605f22a4b
           LAB="$RUNNER_TEMP/iqt-exact-android"
           test -d "$LAB/avd"
           cat >"$LAB/guest.sh" <<'GUEST'
@@ -195,13 +137,13 @@ jobs:
           echo 'PASS: exact synthetic Android API34 device booted'
           adb install "$lab/test.apk" </dev/null >"$lab/install.log" 2>&1
           if ! timeout 120 adb shell am instrument -w -r org.example.iqtunnelcandidateqa/.CandidateInstrumentation </dev/null >"$lab/test.log" 2>&1; then
-            grep -E '^INSTRUMENTATION_RESULT: stream=FAIL_STAGE:(precondition|synthetic_notification_permission|notification_post|cold_activity_destroyed|cold_systemui_picker_click|systemui_stop_click):[A-Za-z0-9_]+$' "$lab/test.log" || true
+            grep -E '^INSTRUMENTATION_RESULT: stream=FAIL_STAGE:(precondition|synthetic_notification_permission|notification_service_start|notification_service_ready|notification_actions|notification_immutable|notification_registration|cold_activity_destroyed|cold_systemui_picker_click|systemui_stop_click):[A-Za-z0-9_]+$' "$lab/test.log" || true
             echo 'Actual Android instrumentation failed (private details withheld)'; exit 1
           fi
           for name in no_network_permission actual_synthetic_notification_permission actual_notification_posted_immutable actual_cold_picker_systemui_one_shot actual_nonexported_service_stop_systemui; do
             marker="INSTRUMENTATION_RESULT: $name=PASS"
             if ! test "$(grep -Fxc "$marker" "$lab/test.log")" -eq 1; then
-              grep -E '^INSTRUMENTATION_RESULT: stream=FAIL_STAGE:(precondition|synthetic_notification_permission|notification_post|cold_activity_destroyed|cold_systemui_picker_click|systemui_stop_click):[A-Za-z0-9_]+$' "$lab/test.log" || true
+              grep -E '^INSTRUMENTATION_RESULT: stream=FAIL_STAGE:(precondition|synthetic_notification_permission|notification_service_start|notification_service_ready|notification_actions|notification_immutable|notification_registration|cold_activity_destroyed|cold_systemui_picker_click|systemui_stop_click):[A-Za-z0-9_]+$' "$lab/test.log" || true
               echo "Missing required Android receipt: $name"
               exit 1
             fi
