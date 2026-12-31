@@ -1231,6 +1231,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final result = await showDialog<Map<String, String>>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         title: const Text('إضافة رابط أو اشتراك VPN'),
         content: SizedBox(
           width: 480,
