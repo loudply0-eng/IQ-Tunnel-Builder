@@ -922,6 +922,63 @@ class _SettingsPageState extends State<SettingsPage> {
 }
 
 
+// The route can still animate after its result completes. Keep the text
+// controllers owned by the dialog until its widget is actually unmounted.
+class _ImportShareLinkDialog extends StatefulWidget {
+  const _ImportShareLinkDialog();
+
+  @override
+  State<_ImportShareLinkDialog> createState() => _ImportShareLinkDialogState();
+}
+
+class _ImportShareLinkDialogState extends State<_ImportShareLinkDialog> {
+  final nameController = TextEditingController();
+  final payloadController = TextEditingController();
+
+  @override
+  void dispose() {
+    nameController.dispose();
+    payloadController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    title: const Text('إضافة رابط أو اشتراك VPN'),
+    content: SizedBox(
+      width: 480,
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        TextField(controller: nameController, decoration: const InputDecoration(labelText: 'اسم السيرفر')),
+        const SizedBox(height: 12),
+        TextField(
+          controller: payloadController,
+          minLines: 4,
+          maxLines: 8,
+          textDirection: TextDirection.ltr,
+          keyboardType: TextInputType.url,
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: const InputDecoration(
+            labelText: 'الصق رابط VPN أو رابط الاشتراك',
+            hintText: 'vless://… أو vmess://… أو https://…',
+            border: OutlineInputBorder(),
+          ),
+        ),
+      ]),
+    ),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('إلغاء')),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, {
+          'name': nameController.text, 'payload': payloadController.text,
+        }),
+        child: const Text('حفظ الرابط'),
+      ),
+    ],
+  );
+}
+
 class HomePage extends StatefulWidget {
   const HomePage({
     super.key,
@@ -1226,47 +1283,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _importShareLink() async {
-    final nameController = TextEditingController();
-    final payloadController = TextEditingController();
     final result = await showDialog<Map<String, String>>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        scrollable: true,
-        title: const Text('إضافة رابط أو اشتراك VPN'),
-        content: SizedBox(
-          width: 480,
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            TextField(controller: nameController, decoration: const InputDecoration(labelText: 'اسم السيرفر')),
-            const SizedBox(height: 12),
-            TextField(
-              controller: payloadController,
-              minLines: 4,
-              maxLines: 8,
-              textDirection: TextDirection.ltr,
-              keyboardType: TextInputType.url,
-              autocorrect: false,
-              enableSuggestions: false,
-              decoration: const InputDecoration(
-                labelText: 'الصق رابط VPN أو رابط الاشتراك',
-                hintText: 'vless://… أو vmess://… أو https://…',
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ]),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('إلغاء')),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, {
-              'name': nameController.text, 'payload': payloadController.text,
-            }),
-            child: const Text('حفظ الرابط'),
-          ),
-        ],
-      ),
+      builder: (_) => const _ImportShareLinkDialog(),
     );
-    nameController.dispose();
-    payloadController.dispose();
     if (result == null) return;
     try {
       await _saveProfile(

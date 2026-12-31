@@ -141,6 +141,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(dialog, findsNothing);
     expect(tester.takeException(), isNull);
+
+    // Reopen the ordinary dialog with fresh controllers, then exercise Save
+    // with an empty payload. Validation rejects it before any storage or VPN.
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(importButton);
+    await tester.tap(importButton);
+    await tester.pumpAndSettle();
+    expect(dialog, findsOneWidget);
+    expect(tester.widget<TextField>(nameField).controller?.text, isEmpty);
+    await tester.enterText(nameField, 'QA save transition');
+    await tester.tap(find.text('حفظ الرابط').hitTestable());
+    await tester.pumpAndSettle();
+    expect(dialog, findsNothing);
+    expect(find.textContaining('بيانات الاتصال فارغة.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });
