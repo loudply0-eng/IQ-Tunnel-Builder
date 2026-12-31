@@ -1,0 +1,431 @@
+# Actual Android runtime data-path acceptance only; no production or notification retest.
+name: IQ Tunnel protected exact local Android runtime acceptance
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_qa:
+        description: Run exact local synthetic Android runtime acceptance only; no production signing or publishing
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: iq-tunnel-owned-runtime-qa
+  cancel-in-progress: false
+jobs:
+  qa:
+    if: ${{ github.repository_id == '1466202773' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.confirm_qa == true }}
+    environment: iq-tunnel-qa
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CI: 'true'
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+      DART_SUPPRESS_ANALYTICS: 'true'
+    steps:
+      - name: Checkout fixed trusted public dependency warmup source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: loudply0-eng/IQ-Tunnel-Builder
+          ref: 3019d9ec4fd916ac8ec8857ddada420ab327096c
+          path: public-prewarm
+          persist-credentials: false
+          show-progress: false
+          submodules: false
+      - name: Install public Flutter toolchain before private checkout
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: '3.50.0'
+          cache: false
+      - name: Install public Go toolchain before private checkout
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.27.3'
+          cache: false
+      - name: Build pinned public native AAR and warm exact dependency graph
+        shell: bash
+        working-directory: public-prewarm
+        env:
+          LIBXRAY_GOMOBILE_VERSION: v0.0.0-20261011034528-197770444867
+          LIBXRAY_ANDROID_API: '21'
+        run: |
+          set -euo pipefail
+          PUBLIC="$PWD"
+          test "$(git rev-parse HEAD)" = 3019d9ec4fd916ac8ec8857ddada420ab327096c
+          LAB="$RUNNER_TEMP/iqt-owned-runtime"
+          mkdir -m 700 "$LAB"
+          export PUB_CACHE="$LAB/pub-cache" GRADLE_USER_HOME="$LAB/gradle" GRADLE_OPTS="-Dorg.gradle.daemon=false"
+          mkdir "$PUB_CACHE" "$GRADLE_USER_HOME"
+          flutter config --no-analytics
+          flutter precache --android
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -1)"
+          test -n "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
+          git init "$LAB/libXray"
+          git -C "$LAB/libXray" remote add origin https://github.com/XTLS/libXray.git
+          git -C "$LAB/libXray" fetch --depth=1 origin 5a0f7d8d1c28b34afb5727b04b26a10f6dbac7e3
+          git -C "$LAB/libXray" checkout --detach FETCH_HEAD
+          test "$(git -C "$LAB/libXray" rev-parse HEAD)" = "5a0f7d8d1c28b34afb5727b04b26a10f6dbac7e3"
+          python3 "$PUBLIC/tool/patch_libxray_android.py" "$LAB/libXray"
+          cd "$LAB/libXray"
+          gofmt -w android_wrapper.go xray/xray.go
+          git diff --check
+          python3 build/main.py android
+          test -s libXray.aar
+          python3 "$PUBLIC/tool/install_libxray_aar.py" \
+            "$PWD/libXray.aar" \
+            "$PUBLIC/packages/iqtunnel_xray/android"
+          sha256sum "$PWD/libXray.aar"
+          cd "$PUBLIC"
+          # Prepare public dependency metadata to match the exact reviewed candidate.
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("pubspec.yaml")
+          s=p.read_text()
+          assert s.count("version: 1.0.13+15")==1
+          p.write_text(s.replace("version: 1.0.13+15","version: 1.0.15+18"))
+          p=Path("packages/iqtunnel_xray/android/build.gradle.kts")
+          s=p.read_text()
+          key='    // Periodic, deferrable signed update checks while the app is not open.'
+          assert s.count(key)==1
+          p.write_text(s.replace(key, '    // Official Shizuku API and protected binder provider.\n    implementation("dev.rikka.shizuku:api:13.1.5")\n    implementation("dev.rikka.shizuku:provider:13.1.5")\n'+key))
+          PY
+          test "$(git hash-object pubspec.yaml)" = 932079dcc2de8fc377e2b95982dca33ad1da26f2
+          test "$(git hash-object pubspec.lock)" = d524be69bfc30fa36869be352b688bf1df64dbbc
+          test "$(git hash-object packages/iqtunnel_xray/pubspec.yaml)" = 1fa97efb9887acd17dd631eba1c2cb89de611aad
+          test "$(git hash-object packages/iqtunnel_xray/android/build.gradle.kts)" = e14d2ccf50b1b7be9cded75a9bf049eabc3d85eb
+          flutter create --no-pub --platforms=android --project-name iq_tunnel --org com.iqtunnel "$LAB/scaffold"
+          cp -a "$LAB/scaffold/android" ./android
+          set -euo pipefail
+          PROPERTIES=android/gradle.properties
+          touch "$PROPERTIES"
+          if ! grep -q '^android.newDsl=' "$PROPERTIES"; then
+            echo 'android.newDsl=false' >> "$PROPERTIES"
+          fi
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android/app/build.gradle.kts")
+          lines = p.read_text().splitlines()
+          matches = [i for i, line in enumerate(lines) if line.lstrip().startswith("compileSdk =")]
+          if len(matches) != 1:
+              raise SystemExit(f"Expected one compileSdk assignment, found {len(matches)}")
+          index = matches[0]
+          indent = lines[index][:len(lines[index]) - len(lines[index].lstrip())]
+          lines[index] = indent + "compileSdk = 36"
+          p.write_text(chr(10).join(lines) + chr(10))
+          PY
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          s = p.read_text()
+          permission = '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n'
+          if "REQUEST_INSTALL_PACKAGES" not in s:
+              s = s.replace("<application", permission + "    <application", 1)
+          internet_permission = '    <uses-permission android:name="android.permission.INTERNET" />\n'
+          if "android.permission.INTERNET" not in s:
+              s = s.replace("<application", internet_permission + "    <application", 1)
+          # Local OpenWrt LuCI commonly uses HTTP. The app-level OpenWrt
+          # client rejects clear-text URLs outside private/local host ranges.
+          if "android:usesCleartextTraffic=" not in s:
+              s = s.replace("<application", '<application android:usesCleartextTraffic="true"', 1)
+          p.write_text(s)
+          PY
+
+          python3 tool/apply_android_branding.py
+          python3 .github/scripts/configure_android_backup_policy.py
+          cp -a android "$LAB/platform"
+          flutter pub get --enforce-lockfile
+          # Only public source is built here, solely to warm debug runtime dependencies.
+          flutter build apk --debug --no-pub
+          test -s build/app/outputs/flutter-apk/app-debug.apk
+          (cd android && ./gradlew --stop)
+          rm -f build/app/outputs/flutter-apk/app-debug.apk
+          test "$(git hash-object pubspec.lock)" = d524be69bfc30fa36869be352b688bf1df64dbbc
+          echo 'PASS: trusted public toolchain/native AAR/dependency warmup'
+
+      - name: Checkout exact public synthetic runtime fixture
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: runtime-fixture
+          persist-credentials: false
+          show-progress: false
+          submodules: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /qa/owned-runtime/gateway.py
+            /qa/owned-runtime/CandidateProbe.java
+            /qa/owned-runtime/AndroidManifest.xml
+      - name: Qualify public fixture and prepare disposable Android emulator before private checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          LAB="$RUNNER_TEMP/iqt-owned-runtime"
+          F="$GITHUB_WORKSPACE/runtime-fixture/qa/owned-runtime"
+          test "$(git hash-object "$F/gateway.py")" = 039eac47599857c85c0c6366928f13a19fcacf3b
+          test "$(git hash-object "$F/CandidateProbe.java")" = 9ed4b6c2dc6d250ae5ba874be27774a4dac91243
+          test "$(git hash-object "$F/AndroidManifest.xml")" = 37abc5fefcff56ee3954a838153e0ee2ff649be4
+          python3 "$F/gateway.py" --self-test
+          SDK="$ANDROID_HOME"
+          TOOLS="$SDK/build-tools/35.0.0"
+          CMDLINE="$SDK/cmdline-tools/12.0"
+          if ! test -x "$CMDLINE/bin/sdkmanager"; then CMDLINE="$SDK/cmdline-tools/latest"; fi
+          grep -Fxq 'Pkg.Revision=12.0' "$CMDLINE/source.properties"
+          for tool in aapt2 d8 apksigner zipalign; do test -x "$TOOLS/$tool"; done
+          test -f "$SDK/platforms/android-34/android.jar"
+          test -c /dev/kvm
+          IMAGE='system-images;android-34;google_apis;x86_64'
+          "$CMDLINE/bin/sdkmanager" --install emulator "$IMAGE" </dev/null
+          if ! ldconfig -p | grep 'libpulse.so.0' >/dev/null; then
+            sudo -n apt-get update -qq
+            pulse_version="$(apt-cache policy libpulse0 | awk '/Candidate:/ {print $2; exit}')"
+            test -n "$pulse_version" && test "$pulse_version" != '(none)'
+            sudo -n apt-get install -y --no-install-recommends "libpulse0=$pulse_version"
+          fi
+          export ANDROID_AVD_HOME="$LAB/avd"
+          mkdir -m 700 "$ANDROID_AVD_HOME"
+          printf 'no\n' | "$CMDLINE/bin/avdmanager" create avd --name iqt_owned_runtime --package "$IMAGE" --force
+          mkdir "$LAB/probe-classes" "$LAB/probe-dex"
+          javac -source 8 -target 8 -classpath "$SDK/platforms/android-34/android.jar" -d "$LAB/probe-classes" "$F/CandidateProbe.java"
+          (cd "$LAB/probe-classes" && jar cf "$LAB/probe.jar" .)
+          "$TOOLS/d8" --min-api 31 --lib "$SDK/platforms/android-34/android.jar" --output "$LAB/probe-dex" "$LAB/probe.jar"
+          "$TOOLS/aapt2" link -I "$SDK/platforms/android-34/android.jar" --manifest "$F/AndroidManifest.xml" -o "$LAB/probe-unsigned.apk"
+          (cd "$LAB/probe-dex" && zip -q "$LAB/probe-unsigned.apk" classes*.dex)
+          keytool -genkeypair -alias synthetic-test -keystore "$LAB/probe.jks" -storepass changeit -keypass changeit -dname 'CN=Synthetic QA only' -keyalg RSA -keysize 2048 -validity 1 >/dev/null 2>&1
+          "$TOOLS/zipalign" -f 4 "$LAB/probe-unsigned.apk" "$LAB/probe-aligned.apk"
+          "$TOOLS/apksigner" sign --ks "$LAB/probe.jks" --ks-pass pass:changeit --ks-key-alias synthetic-test --key-pass pass:changeit --out "$LAB/probe.apk" "$LAB/probe-aligned.apk"
+          "$TOOLS/apksigner" verify "$LAB/probe.apk"
+          echo 'PASS: public synthetic probe compiled and disposable emulator prepared'
+      - name: Checkout exact combined private source with existing read-only QA key
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: loudply0-eng/IQ-Tunnel
+          ref: e06083151a27e3476e2eadaee992065c2a4e1e42
+          ssh-key: ${{ secrets.IQT_QA_SOURCE_DEPLOY_KEY }}
+          path: private-source
+          persist-credentials: false
+          show-progress: false
+          submodules: false
+      - name: Run exact complete private application in isolated Android runtime lab
+        shell: bash
+        run: |
+          set -euo pipefail
+          LAB="$RUNNER_TEMP/iqt-owned-runtime"
+          PUBLIC="$GITHUB_WORKSPACE/public-prewarm"
+          SRC="$GITHUB_WORKSPACE/private-source"
+          FIXTURE="$GITHUB_WORKSPACE/runtime-fixture/qa/owned-runtime"
+          test "$(git -C "$SRC" rev-parse HEAD)" = e06083151a27e3476e2eadaee992065c2a4e1e42
+          test "$(git -C "$PUBLIC" rev-parse HEAD)" = 3019d9ec4fd916ac8ec8857ddada420ab327096c
+          test -d "$LAB/platform"
+          cat >"$LAB/private.sh" <<'PRIVATE'
+          set -euo pipefail
+          src="$1"; public="$2"; lab="$3"; fixture="$4"
+          cd "$src"
+          # Fail closed: known dependency metadata and native build helpers must match.
+          test "$(git hash-object pubspec.yaml)" = 932079dcc2de8fc377e2b95982dca33ad1da26f2
+          test "$(git hash-object pubspec.lock)" = d524be69bfc30fa36869be352b688bf1df64dbbc
+          test "$(git hash-object packages/iqtunnel_xray/pubspec.yaml)" = 1fa97efb9887acd17dd631eba1c2cb89de611aad
+          test "$(git hash-object packages/iqtunnel_xray/android/build.gradle.kts)" = e14d2ccf50b1b7be9cded75a9bf049eabc3d85eb
+          test "$(git hash-object tool/install_libxray_aar.py)" = d2464ee4b8c422f2499f3cbbc3329b04df656276
+          test "$(git hash-object tool/patch_libxray_android.py)" = 6c1c710d73379d94c72595a978fd76399446f9af
+          test "$(git hash-object tool/apply_android_branding.py)" = 7b822387e8e8ed536587aa5ab5b1f10ca420bdf5
+          echo 'PASS: exact source dependency metadata and build-helper identity'
+          # Only constant stage names and success/failure receipts leave this private step.
+          stage() {
+            name="$1"; shift
+            if "$@" >"$lab/$name.log" 2>&1; then
+              printf 'PASS: %s\n' "$name"
+            else
+              printf 'FAIL: %s (private details withheld)\n' "$name"
+              exit 1
+            fi
+          }
+          test ! -e android
+          cp -a "$lab/platform" android
+          # Force Gradle offline even if its wrapper is invoked by Flutter.
+          mv android/gradlew android/gradlew.real
+          cat >android/gradlew <<'WRAPPER'
+          #!/bin/sh
+          exec "$(dirname "$0")/gradlew.real" --offline "$@"
+          WRAPPER
+          chmod +x android/gradlew
+          stage native_install python3 tool/install_libxray_aar.py "$lab/libXray/libXray.aar" "$src/packages/iqtunnel_xray/android"
+          jar=packages/iqtunnel_xray/android/libs/libXray.jar
+          stage api_signatures javap -classpath "$jar" libXray.LibXray
+          stage dialer_signatures javap -classpath "$jar" libXray.DialerController
+          for method in 'setTunFd(long)' 'resetTunFd()' 'registerDialerController' 'setDNS' 'getTrafficStats()'; do
+            grep -Fq "$method" "$lab/api_signatures.log"
+          done
+          grep -Fq 'protectFd(long)' "$lab/dialer_signatures.log"
+          echo 'PASS: expected native binding signatures'
+          stage pub_offline flutter pub get --offline --enforce-lockfile
+          test "$(git hash-object pubspec.lock)" = d524be69bfc30fa36869be352b688bf1df64dbbc
+          # Runtime debug variant avoids automatic production OTA/notification startup.
+          # Exact source release-mode build, R8 and complete suite passed separately.
+          stage debug_runtime_build flutter build apk --debug --no-pub
+          apk=build/app/outputs/flutter-apk/app-debug.apk
+          test -s "$apk"
+          aapt2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
+          apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          test -x "$aapt2" && test -x "$apksigner"
+          stage package_badging "$aapt2" dump badging "$apk"
+          grep -Eq "^package: name='com\.iqtunnel\.iq_tunnel' versionCode='18' versionName='1\.0\.15'" "$lab/package_badging.log"
+          stage verify_test_signature "$apksigner" verify --print-certs "$apk"
+          # Default ephemeral debug certificate from this disposable runner; never a production key.
+          test -f "$HOME/.android/debug.keystore"
+          test_cert="$(keytool -exportcert -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass android 2>/dev/null | sha256sum | cut -d' ' -f1)"
+          if ! python3 - "$lab/verify_test_signature.log" "$test_cert" >"$lab/signer_gate.log" 2>&1 <<'PY_CERT'
+          import re
+          import sys
+          from pathlib import Path
+
+          PRODUCTION = "cc96499ac23bf3a9101b2a7cc7d19feef852e61a5902860abe15218a8968b017"
+
+          def verify_signer(text, expected):
+              if re.fullmatch(r"[0-9a-fA-F]{64}", expected) is None:
+                  return False
+              expected = expected.lower()
+              if expected == PRODUCTION:
+                  return False
+              lines = text.splitlines()
+              # Fail closed on any reported signer other than the unique expected #1.
+              signer_lines = [line for line in lines if re.match(r"^\s*signer\s*#", line, re.IGNORECASE)]
+              if not signer_lines or any(re.fullmatch(r"Signer #1 .+", line) is None for line in signer_lines):
+                  return False
+              # Every SHA-256 certificate-digest report must be the one exact canonical line.
+              digest_lines = [line for line in lines if re.search(r"certificate\s+sha-256\s+digest", line, re.IGNORECASE)]
+              if len(digest_lines) != 1:
+                  return False
+              match = re.fullmatch(r"Signer #1 certificate SHA-256 digest: ([0-9a-fA-F]{64})", digest_lines[0])
+              return match is not None and match.group(1).lower() == expected
+
+          if __name__ == "__main__":
+              text = Path(sys.argv[1]).read_text(encoding="utf-8")
+              if not verify_signer(text, sys.argv[2]):
+                  raise SystemExit(1)
+          PY_CERT
+          then
+            echo 'FAIL: unique disposable signer digest (private details withheld)'
+            exit 1
+          fi
+          echo 'PASS: package/version and disposable nonproduction certificate'
+
+
+          # From this point the actual complete APK and test client run only in the
+          # disposable host-loopback namespace. No public DNS redirection or OTA request.
+          adb start-server </dev/null >/dev/null
+          emulator -avd iqt_owned_runtime -no-window -no-audio -no-snapshot -wipe-data -no-boot-anim -gpu swiftshader_indirect -accel on </dev/null >"$lab/emulator.log" 2>&1 &
+          emu_pid=$!
+          gw_pid=''
+          trap 'if test -n "$gw_pid"; then kill "$gw_pid" 2>/dev/null || true; fi; kill "$emu_pid" 2>/dev/null || true; adb kill-server </dev/null >/dev/null 2>&1 || true' EXIT
+          stage emulator_wait timeout 180 adb wait-for-device
+          for i in $(seq 1 90); do
+            test "$(adb shell getprop sys.boot_completed </dev/null | tr -d "\r")" = 1 && break
+            sleep 2
+          done
+          test "$(adb shell getprop sys.boot_completed </dev/null | tr -d "\r")" = 1
+          test "$(adb shell getprop ro.build.version.sdk </dev/null | tr -d "\r")" = 34
+          test "$(adb devices </dev/null | awk 'NR>1 && $2=="device" {n++} END {print n+0}')" -eq 1
+          echo 'PASS: isolated API34 emulator booted'
+          stage install_exact_debug adb install "$apk"
+          stage install_probe adb install "$lab/probe.apk"
+          mkdir -m 700 "$lab/gateway"
+          python3 "$fixture/gateway.py" --serve "$lab/gateway" >"$lab/gateway.log" 2>&1 &
+          gw_pid=$!
+          for i in $(seq 1 30); do
+            test -f "$lab/gateway/fixture.json" && break
+            kill -0 "$gw_pid"
+            sleep 1
+          done
+          test -f "$lab/gateway/fixture.json"
+          mapfile -t cfg < <(python3 - "$lab/gateway/fixture.json" <<'GATEWAY_JSON'
+          import json, sys
+          with open(sys.argv[1]) as f: obj=json.load(f)
+          assert set(obj)=={"port","nonce","cert","wrong_cert"}
+          assert type(obj["port"]) is int and 1024 <= obj["port"] <= 65535
+          for key in ("port","nonce","cert","wrong_cert"): print(obj[key])
+          GATEWAY_JSON
+          )
+          test "${#cfg[@]}" -eq 4
+          # Each fixed instrumentation stage must have one PASS and one successful terminal code.
+          probe() {
+            name="$1"; mode="$2"; shift 2
+            if ! timeout 120 adb shell am instrument -w -r -e mode "$mode" "$@" org.example.iqtunnelruntimeqa/.CandidateProbe </dev/null >"$lab/$name.log" 2>&1; then
+              echo "FAIL: $name (private/device details withheld)"; exit 1
+            fi
+            if ! test "$(grep -Fxc "INSTRUMENTATION_RESULT: receipt=$mode=PASS" "$lab/$name.log")" -eq 1 ||
+               ! test "$(grep -Fxc 'INSTRUMENTATION_CODE: -1' "$lab/$name.log")" -eq 1; then
+              echo "FAIL: $name (missing exact receipt)"; exit 1
+            fi
+            echo "PASS: $name"
+          }
+          check_counts() {
+            python3 - "$lab/gateway/counts.json" "$1" "$2" <<'COUNTS'
+          import sys,json
+          with open(sys.argv[1]) as f: result=json.load(f)
+          assert set(result)=={"accepted","nonce","rejected"}
+          assert all(type(x) is int and 0<=x<=12 for x in result.values())
+          assert result["accepted"]==int(sys.argv[2]) and result["nonce"]==int(sys.argv[3])
+          COUNTS
+          }
+          probe direct_off_before off
+          stage gateway_off_before check_counts 0 0
+          probe actual_visible_vpn_consent connect -e gateway_port "${cfg[0]}"
+          probe before snapshot
+          probe actual_tls_nonce_and_negative_certs probe -e nonce "${cfg[1]}" -e cert "${cfg[2]}" -e wrong_cert "${cfg[3]}"
+          stage gateway_exact_receipts check_counts 3 1
+          sleep 3
+          probe after snapshot
+          if ! python3 - "$lab/before.log" "$lab/after.log" >"$lab/counter_gate.log" 2>&1 <<'COUNTER_GATE'
+          import re,sys
+          def read(path):
+              with open(path) as f: text=f.read()
+              result=[]
+              for key in ("dl","ul"):
+                  values=re.findall(r"^INSTRUMENTATION_RESULT: "+key+r"=(0|[1-9][0-9]{0,15})$",text,re.M)
+                  assert len(values)==1 and int(values[0])<=9007199254740991
+                  result.append(int(values[0]))
+              return result
+          before,after=map(read,sys.argv[1:])
+          assert all(y>x for x,y in zip(before,after))
+          COUNTER_GATE
+          then
+            echo 'FAIL: both actual displayed tunnel totals did not increase'; exit 1
+          fi
+          echo 'PASS: both actual displayed tunnel totals increased'
+          probe actual_visible_stop stop
+          probe direct_off_after off
+          stage gateway_off_after check_counts 3 1
+          printf 'EXACT_DEBUG_LOCAL_RUNTIME_ACCEPTED\n' >"$lab/receipt"
+          PRIVATE
+          cat >"$LAB/ns.sh" <<'NS'
+          set -euo pipefail
+          ip link set dev lo up
+          test "$(ip -o link show | wc -l)" -eq 1
+          test -z "$(ip -4 route show default)"
+          test -z "$(ip -6 route show default)"
+          echo 'PASS: actual runtime host namespace loopback only, no default routes'
+          uid="$1"; gid="$2"; home="$3"; sdk="$4"; lab="$5"; source="$6"; public="$7"; fixture="$8"; tools_path="$9"; java_home="${10}"
+          kvm_gid="$(getent group kvm | cut -d: -f3)"
+          test -n "$kvm_gid"
+          test "$(stat -c %g /dev/kvm)" = "$kvm_gid"
+          setpriv --reuid="$uid" --regid="$gid" --groups "$kvm_gid" --no-new-privs \
+            env -i HOME="$home" PATH="$sdk/platform-tools:$sdk/emulator:$tools_path" JAVA_HOME="$java_home" \
+            ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk" ANDROID_AVD_HOME="$lab/avd" PUB_CACHE="$lab/pub-cache" \
+            GRADLE_USER_HOME="$lab/gradle" GRADLE_OPTS="-Dorg.gradle.daemon=false" \
+            CI=true FLUTTER_SUPPRESS_ANALYTICS=true DART_SUPPRESS_ANALYTICS=true \
+            bash "$lab/private.sh" "$source" "$public" "$lab" "$fixture" </dev/null
+          NS
+          chmod 600 "$LAB/private.sh" "$LAB/ns.sh"
+          sudo -n unshare --net -- bash "$LAB/ns.sh" "$(id -u)" "$(id -g)" "$HOME" "$ANDROID_HOME" "$LAB" "$SRC" "$PUBLIC" "$FIXTURE" "$PATH" "$JAVA_HOME" </dev/null
+          grep -Fxq EXACT_DEBUG_LOCAL_RUNTIME_ACCEPTED "$LAB/receipt"
+          echo 'PASS: exact application debug runtime local TLS/UL/DL/off-on-off acceptance; not DNS, actual carrier, device sharing or release'
+      - name: Remove all private source, probe and build products
+        if: always()
+        shell: bash
+        run: rm -rf -- "$GITHUB_WORKSPACE/private-source" "$GITHUB_WORKSPACE/public-prewarm" "$GITHUB_WORKSPACE/runtime-fixture" "$RUNNER_TEMP/iqt-owned-runtime"
+# No private source upload, no real profile, no carrier, no production signer, no publication or actual device install.
