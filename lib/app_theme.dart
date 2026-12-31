@@ -29,6 +29,14 @@ const List<AppThemePalette> appThemePalettes = <AppThemePalette>[
   AppThemePalette(id: 'grey', labelAr: 'رمادي', labelEn: 'Grey', color: Color(0xFF78909C)),
 ];
 
+/// Chooses the stronger contrast against an opaque palette swatch.
+Color appThemePaletteCheckColor(Color background) {
+  final luminance = background.computeLuminance();
+  final blackContrast = (luminance + 0.05) / 0.05;
+  final whiteContrast = 1.05 / (luminance + 0.05);
+  return blackContrast >= whiteContrast ? Colors.black : Colors.white;
+}
+
 ThemeData buildIqTunnelTheme(Brightness brightness, Color seedColor) {
   final scheme = ColorScheme.fromSeed(
     seedColor: seedColor,
