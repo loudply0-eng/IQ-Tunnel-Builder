@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'tunnel_share_planner.dart';
 import 'tunnel_privilege_probe.dart';
+import 'shizuku_session_preferences.dart';
 
 /// Safe setup screen. It does not claim to activate privileged forwarding.
 class TunnelSharingSetupPage extends StatefulWidget {
@@ -19,6 +20,19 @@ class _TunnelSharingSetupPageState extends State<TunnelSharingSetupPage> {
   bool shizukuAuthorized = false;
   String capabilityDiagnostic = 'لم يتم فحص صلاحيات الجهاز';
   bool inspecting = false;
+  bool autoRestoreShizuku = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadShizukuPreference();
+  }
+
+  Future<void> _loadShizukuPreference() async {
+    final enabled = await ShizukuSessionPreferences.restoreEnabled();
+    if (mounted) setState(() => autoRestoreShizuku = enabled);
+  }
+
 
   Future<void> inspectCapabilities() async {
     setState(() => inspecting = true);
@@ -77,6 +91,15 @@ class _TunnelSharingSetupPageState extends State<TunnelSharingSetupPage> {
             title: const Text('تم ضبط البروكسي على الجهاز المستلم'),
             value: proxyConfigured,
             onChanged: (value) => setState(() => proxyConfigured = value),
+          ),
+          SwitchListTile(
+            title: const Text('استعادة جلسة Shizuku تلقائياً'),
+            subtitle: const Text('يحفظ التفضيل فقط. بعد إعادة التشغيل يجب التحقق من تشغيل الخدمة والتفويض؛ لا يتجاوز قيود أندرويد.'),
+            value: autoRestoreShizuku,
+            onChanged: (value) async {
+              await ShizukuSessionPreferences.setRestoreEnabled(value);
+              if (mounted) setState(() => autoRestoreShizuku = value);
+            },
           ),
           const SizedBox(height: 16),
           Text(plan.supported ? 'المتطلبات النظرية متوفرة' : 'المتطلبات غير مكتملة',
