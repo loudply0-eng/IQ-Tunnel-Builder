@@ -28,6 +28,7 @@ public class CandidateProbe extends Instrumentation {
     private static final byte[] TARGET = {(byte)192,0,2,42};
     private static final int PORT = 443, SIZE = 65536;
     private Bundle arguments;
+    private String connectStage="connect_precondition";
     @Override public void onCreate(Bundle args) { arguments = args; start(); }
 
     private static void require(boolean condition) {
@@ -186,11 +187,16 @@ public class CandidateProbe extends Instrumentation {
             boolean own=false;
             for(AccessibilityNodeInfo n:nodes(pkg)){
                 if(!exact(n.getPackageName(),pkg)||!n.isVisibleToUser())continue;
+                if("consent_dialog".equals(connectStage))connectStage="consent_owner";
                 for(CharSequence v:new CharSequence[]{n.getText(),n.getContentDescription()})
                     if(v!=null&&v.toString().contains("IQ Tunnel"))own=true;
             }
+            if(own&&!"consent_click".equals(connectStage))connectStage="consent_button";
             AccessibilityNodeInfo ok=own?unique(pkg,"OK",false):null;
-            if(ok!=null&&ok.performAction(AccessibilityNodeInfo.ACTION_CLICK))return;
+            if(ok!=null){
+                connectStage="consent_click";
+                if(ok.performAction(AccessibilityNodeInfo.ACTION_CLICK))return;
+            }
             Thread.sleep(300);
         }
         throw new AssertionError("owned VPN consent unavailable");
@@ -203,18 +209,27 @@ public class CandidateProbe extends Instrumentation {
         throw new AssertionError("unexpected default network");
     }
     private void connect()throws Exception {
+        connectStage="connect_precondition";
         require(!vpnDefault());
         int port=Integer.parseInt(arguments.getString("gateway_port",""));
         require(port>=1024&&port<=65535);
+        connectStage="launch_app";
         Intent launch=getTargetContext().getPackageManager().getLaunchIntentForPackage(APP);
         require(launch!=null);launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);getTargetContext().startActivity(launch);
+        connectStage="open_import";
         click(APP,"إضافة رابط أو اشتراك VPN",AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
+        connectStage="edit_name";
         field("اسم السيرفر","IQT QA local only");
+        connectStage="edit_payload";
         field("الصق رابط VPN أو رابط الاشتراك","socks://10.0.2.2:"+port);
+        connectStage="save_profile";
         click(APP,"حفظ الرابط",0);
+        connectStage="connect_button";
         click(APP,"اتصال بأول سيرفر محفوظ",AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);
         // Normal Android VPN consent, exact visible system control. No direct grant.
+        connectStage="consent_dialog";
         clickConsent();
+        connectStage="vpn_default_wait";
         waitVpn(true);
     }
     private void stop()throws Exception {
@@ -271,6 +286,7 @@ public class CandidateProbe extends Instrumentation {
         }catch(Throwable failure){
             // Fixed stage/class only, never profile, address, payload or exception details.
             result.putString("receipt","FAIL");
+            if("connect".equals(mode))result.putString("connect_stage",connectStage);
             finish(Activity.RESULT_CANCELED,result);
         }
     }

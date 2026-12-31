@@ -187,7 +187,7 @@ jobs:
           LAB="$RUNNER_TEMP/$IQT_RUN_DIR"
           F="$GITHUB_WORKSPACE/$IQT_RUN_DIR/runtime-fixture/qa/owned-runtime"
           test "$(git hash-object "$F/gateway.py")" = 039eac47599857c85c0c6366928f13a19fcacf3b
-          test "$(git hash-object "$F/CandidateProbe.java")" = 9ed4b6c2dc6d250ae5ba874be27774a4dac91243
+          test "$(git hash-object "$F/CandidateProbe.java")" = dae2a50b32a9a9c5a17a9ec1e590ece488a6ccb2
           test "$(git hash-object "$F/AndroidManifest.xml")" = 37abc5fefcff56ee3954a838153e0ee2ff649be4
           python3 "$F/gateway.py" --self-test
           SDK="$ANDROID_HOME"
@@ -399,6 +399,22 @@ jobs:
           )
           test "${#cfg[@]}" -eq 4
           # Each fixed instrumentation stage must have one PASS and one successful terminal code.
+          # Report one fixed stage only for an exact canceled connect receipt.
+          # Never print a line read from instrumentation output.
+          report_connect_failure() {
+            local file="$1" step matches=0 selected=""
+            test "$(grep -c '^INSTRUMENTATION_RESULT: receipt=' "$file")" -eq 1 || return 0
+            test "$(grep -Fxc 'INSTRUMENTATION_RESULT: receipt=FAIL' "$file")" -eq 1 || return 0
+            test "$(grep -c '^INSTRUMENTATION_CODE:' "$file")" -eq 1 || return 0
+            test "$(grep -Fxc 'INSTRUMENTATION_CODE: 0' "$file")" -eq 1 || return 0
+            test "$(grep -c '^INSTRUMENTATION_RESULT: connect_stage=' "$file")" -eq 1 || return 0
+            for step in connect_precondition launch_app open_import edit_name edit_payload save_profile connect_button consent_dialog consent_owner consent_button consent_click vpn_default_wait; do
+              if test "$(grep -Fxc "INSTRUMENTATION_RESULT: connect_stage=$step" "$file")" -eq 1; then
+                matches=$((matches+1)); selected="$step"
+              fi
+            done
+            if test "$matches" -eq 1; then printf 'DIAGNOSTIC: connect_stage=%s\n' "$selected"; fi
+          }
           probe() {
             name="$1"; mode="$2"; shift 2
             if ! timeout 120 adb shell am instrument -w -r -e mode "$mode" "$@" org.example.iqtunnelruntimeqa/.CandidateProbe </dev/null >"$lab/$name.log" 2>&1; then
@@ -406,6 +422,7 @@ jobs:
             fi
             if ! test "$(grep -Fxc "INSTRUMENTATION_RESULT: receipt=$mode=PASS" "$lab/$name.log")" -eq 1 ||
                ! test "$(grep -Fxc 'INSTRUMENTATION_CODE: -1' "$lab/$name.log")" -eq 1; then
+              if test "$mode" = connect; then report_connect_failure "$lab/$name.log"; fi
               echo "FAIL: $name (missing exact receipt)"; exit 1
             fi
             echo "PASS: $name"
