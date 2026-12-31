@@ -20,6 +20,17 @@ class TunnelPrivilegeProbe {
       : _channel = channel ?? const MethodChannel('iq_tunnel/tunnel_sharing');
   final MethodChannel _channel;
 
+  /// Requires a direct user gesture; never requests authorization at boot.
+  Future<bool> requestShizukuPermission() async {
+    try {
+      return await _channel.invokeMethod<bool>('requestShizukuPermission') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   Future<TunnelPrivilegeStatus> inspect() async {
     try {
       final response = await _channel.invokeMapMethod<String, dynamic>(
@@ -40,7 +51,9 @@ class TunnelPrivilegeProbe {
         rootAvailable: root,
         shizukuAuthorized: shizuku,
         forwardingAvailable: forwarding,
-        diagnostic: 'Capabilities reported by Android; runtime checks still required.',
+        diagnostic: shizuku
+            ? 'Shizuku service authorized; VPN forwarding still requires separate verification.'
+            : 'Shizuku not authorized or service stopped; forwarding remains disabled.',
       );
     } on MissingPluginException {
       return const TunnelPrivilegeStatus(
