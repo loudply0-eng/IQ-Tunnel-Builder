@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       confirm_qa:
-        description: Run exact local synthetic Android runtime acceptance only; no production signing or publishing
+        description: Qualify affected source, full release-mode compile and exact local debug runtime only; no production signing or publishing
         required: true
         type: boolean
         default: false
@@ -156,11 +156,14 @@ jobs:
           python3 .github/scripts/configure_android_backup_policy.py
           cp -a android "$LAB/platform"
           flutter pub get --enforce-lockfile
-          # Only public source is built here, solely to warm debug runtime dependencies.
+          # Warm both variants using only trusted public source before private checkout.
+          # Distinct Gradle artifacts are needed for the release and debug qualifications.
+          flutter build apk --release --no-pub
+          test -s build/app/outputs/flutter-apk/app-release.apk
           flutter build apk --debug --no-pub
           test -s build/app/outputs/flutter-apk/app-debug.apk
           (cd android && ./gradlew --stop)
-          rm -f build/app/outputs/flutter-apk/app-debug.apk
+          rm -f build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/app-debug.apk
           test "$(git hash-object pubspec.lock)" = d524be69bfc30fa36869be352b688bf1df64dbbc
           echo 'PASS: trusted public toolchain/native AAR/dependency warmup'
 
@@ -221,7 +224,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: loudply0-eng/IQ-Tunnel
-          ref: e06083151a27e3476e2eadaee992065c2a4e1e42
+          ref: 091333d68aee2ffbabaf5a81c3e41bac4a13c9ca
           ssh-key: ${{ secrets.IQT_QA_SOURCE_DEPLOY_KEY }}
           path: ${{ env.IQT_RUN_DIR }}/private-source
           persist-credentials: false
@@ -235,7 +238,7 @@ jobs:
           PUBLIC="$GITHUB_WORKSPACE/$IQT_RUN_DIR/public-prewarm"
           SRC="$GITHUB_WORKSPACE/$IQT_RUN_DIR/private-source"
           FIXTURE="$GITHUB_WORKSPACE/$IQT_RUN_DIR/runtime-fixture/qa/owned-runtime"
-          test "$(git -C "$SRC" rev-parse HEAD)" = e06083151a27e3476e2eadaee992065c2a4e1e42
+          test "$(git -C "$SRC" rev-parse HEAD)" = 091333d68aee2ffbabaf5a81c3e41bac4a13c9ca
           test "$(git -C "$PUBLIC" rev-parse HEAD)" = 3019d9ec4fd916ac8ec8857ddada420ab327096c
           test -d "$LAB/platform"
           cat >"$LAB/private.sh" <<'PRIVATE'
@@ -281,21 +284,33 @@ jobs:
           echo 'PASS: expected native binding signatures'
           stage pub_offline flutter pub get --offline --enforce-lockfile
           test "$(git hash-object pubspec.lock)" = d524be69bfc30fa36869be352b688bf1df64dbbc
-          # Runtime debug variant avoids automatic production OTA/notification startup.
-          # Exact source release-mode build, R8 and complete suite passed separately.
-          stage debug_runtime_build flutter build apk --debug --no-pub
-          apk=build/app/outputs/flutter-apk/app-debug.apk
-          test -s "$apk"
+          # Previous full e060 suite/release-mode proof remains evidence. Re-run
+          # affected observation and app UI tests, full source analysis, native
+          # compile and both build variants for this new exact descendant.
+          stage flutter_analyze flutter analyze --no-pub --no-fatal-infos
+          stage affected_flutter_tests flutter test --no-pub \
+            test/vpn/shizuku_observation_test.dart test/shizuku_capability_test.dart \
+            test/widget_test.dart test/network_diagnostics_test.dart test/root_sharing_probe_test.dart \
+            test/vpn/sanitized_network_report_test.dart test/vpn/game_device_diagnostics_page_test.dart \
+            test/vpn/tunnel_preferences_test.dart test/app_theme_test.dart
+          stage combined_release_build flutter build apk --release --no-pub
+          release_apk=build/app/outputs/flutter-apk/app-release.apk
+          test -s "$release_apk"
           aapt2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
           apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
           test -x "$aapt2" && test -x "$apksigner"
-          stage package_badging "$aapt2" dump badging "$apk"
-          grep -Eq "^package: name='com\.iqtunnel\.iq_tunnel' versionCode='18' versionName='1\.0\.15'" "$lab/package_badging.log"
-          stage verify_test_signature "$apksigner" verify --print-certs "$apk"
-          # Default ephemeral debug certificate from this disposable runner; never a production key.
+          stage combined_jni_r8 python3 tool/verify_libxray_jni_dex.py "$release_apk"
+          stage combined_backup_gate python3 "$public/.github/scripts/verify_android_backup_policy.py" --apk "$release_apk" --aapt2 "$aapt2" --evidence-dir "$lab/combined-backup-evidence" --expect-not-debuggable
+          # Both complete APK variants must match the established identity/version
+          # and the unique ephemeral debug certificate, never the production key.
           test -f "$HOME/.android/debug.keystore"
           test_cert="$(keytool -exportcert -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass android 2>/dev/null | sha256sum | cut -d' ' -f1)"
-          if ! python3 - "$lab/verify_test_signature.log" "$test_cert" >"$lab/signer_gate.log" 2>&1 <<'PY_CERT'
+          verify_disposable_apk() {
+            local label="$1" artifact="$2"
+            stage "${label}_package_badging" "$aapt2" dump badging "$artifact"
+            grep -Eq "^package: name='com\.iqtunnel\.iq_tunnel' versionCode='18' versionName='1\.0\.15'" "$lab/${label}_package_badging.log"
+            stage "${label}_verify_test_signature" "$apksigner" verify --print-certs "$artifact"
+            if ! python3 - "$lab/${label}_verify_test_signature.log" "$test_cert" >"$lab/${label}_signer_gate.log" 2>&1 <<'PY_CERT'
           import re
           import sys
           from pathlib import Path
@@ -325,12 +340,18 @@ jobs:
               if not verify_signer(text, sys.argv[2]):
                   raise SystemExit(1)
           PY_CERT
-          then
-            echo 'FAIL: unique disposable signer digest (private details withheld)'
-            exit 1
-          fi
-          echo 'PASS: package/version and disposable nonproduction certificate'
-
+            then
+              echo "FAIL: unique disposable signer digest for $label (private details withheld)"
+              exit 1
+            fi
+            echo "PASS: $label package/version and disposable nonproduction certificate"
+          }
+          verify_disposable_apk release "$release_apk"
+          # Runtime debug variant avoids automatic production OTA/notification startup.
+          stage debug_runtime_build flutter build apk --debug --no-pub
+          apk=build/app/outputs/flutter-apk/app-debug.apk
+          test -s "$apk"
+          verify_disposable_apk debug "$apk"
 
           # From this point the actual complete APK and test client run only in the
           # disposable host-loopback namespace. No public DNS redirection; verified isolation
@@ -349,6 +370,14 @@ jobs:
           test "$(adb shell getprop ro.build.version.sdk </dev/null | tr -d "\r")" = 34
           test "$(adb devices </dev/null | awk 'NR>1 && $2=="device" {n++} END {print n+0}')" -eq 1
           echo 'PASS: isolated API34 emulator booted'
+          # Fresh disposable device must not contain the official manager; do
+          # not start, install, pair or grant any privileged service in this lab.
+          stage lab_manager_inventory adb shell pm list packages moe.shizuku.privileged.api
+          if grep -Fq 'package:moe.shizuku.privileged.api' "$lab/lab_manager_inventory.log"; then
+            echo 'FAIL: unexpected Shizuku manager in disposable lab'
+            exit 1
+          fi
+          echo 'PASS: Shizuku manager absent in lab; service not observed or activated (no reboot/authorization proof)'
           stage install_exact_debug adb install "$apk"
           stage install_probe adb install "$lab/probe.apk"
           mkdir -m 700 "$lab/gateway"
