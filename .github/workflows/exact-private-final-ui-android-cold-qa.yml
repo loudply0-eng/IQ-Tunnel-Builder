@@ -60,7 +60,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: loudply0-eng/IQ-Tunnel
-          ref: 4db8ad4be0ceeda475c9735e77a6e8f605f22a4b
+          ref: f5084c77ff947433bec829c166ca305d651961f4
           ssh-key: ${{ secrets.IQT_QA_SOURCE_DEPLOY_KEY }}
           path: private-source
           persist-credentials: false
@@ -78,7 +78,7 @@ jobs:
         working-directory: private-source
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 4db8ad4be0ceeda475c9735e77a6e8f605f22a4b
+          test "$(git rev-parse HEAD)" = f5084c77ff947433bec829c166ca305d651961f4
           LAB="$RUNNER_TEMP/iqt-exact-android"
           test -d "$LAB/avd"
           cat >"$LAB/guest.sh" <<'GUEST'
@@ -136,20 +136,29 @@ jobs:
           test "$(adb devices </dev/null | awk 'NR>1 && $2=="device" {n++} END {print n+0}')" -eq 1
           echo 'PASS: exact synthetic Android API34 device booted'
           adb install "$lab/test.apk" </dev/null >"$lab/install.log" 2>&1
-          if ! timeout 120 adb shell am instrument -w -r org.example.iqtunnelcandidateqa/.CandidateInstrumentation </dev/null >"$lab/test.log" 2>&1; then
+          # Failure evidence is fixed stage/type plus nine numeric presence counters only.
+          report_failure() {
             grep -E '^INSTRUMENTATION_RESULT: stream=FAIL_STAGE:(precondition|synthetic_notification_permission|notification_service_start|notification_service_ready|notification_actions|notification_immutable|notification_registration|cold_activity_destroyed|cold_systemui_picker_click|systemui_stop_click):[A-Za-z0-9_]+$' "$lab/test.log" || true
+            grep -E '^INSTRUMENTATION_RESULT: qa_ui_(systemui_roots|owned_title|owned_body|owned_rows|action_text|action_description|expand_supported|expand_label|visible_action)=(0|[1-9][0-9]?|[1-4][0-9]{2}|500)$' "$lab/test.log" || true
+          }
+          if ! timeout 120 adb shell am instrument -w -r org.example.iqtunnelcandidateqa/.CandidateInstrumentation </dev/null >"$lab/test.log" 2>&1; then
+            report_failure
             echo 'Actual Android instrumentation failed (private details withheld)'; exit 1
           fi
           for name in no_network_permission actual_synthetic_notification_permission actual_notification_posted_immutable actual_cold_picker_systemui_one_shot actual_nonexported_service_stop_systemui; do
             marker="INSTRUMENTATION_RESULT: $name=PASS"
             if ! test "$(grep -Fxc "$marker" "$lab/test.log")" -eq 1; then
-              grep -E '^INSTRUMENTATION_RESULT: stream=FAIL_STAGE:(precondition|synthetic_notification_permission|notification_service_start|notification_service_ready|notification_actions|notification_immutable|notification_registration|cold_activity_destroyed|cold_systemui_picker_click|systemui_stop_click):[A-Za-z0-9_]+$' "$lab/test.log" || true
+              report_failure
               echo "Missing required Android receipt: $name"
               exit 1
             fi
             printf '%s\n' "$marker"
           done
-          test "$(grep -Fxc 'INSTRUMENTATION_CODE: -1' "$lab/test.log")" -eq 1
+          if ! test "$(grep -Fxc 'INSTRUMENTATION_CODE: -1' "$lab/test.log")" -eq 1; then
+            report_failure
+            echo 'Missing unique successful Android terminal receipt'
+            exit 1
+          fi
           printf 'CANDIDATE_ANDROID_COLD_ACCEPTED\n' >"$lab/receipt"
           GUEST
           cat >"$LAB/ns.sh" <<'NS'
