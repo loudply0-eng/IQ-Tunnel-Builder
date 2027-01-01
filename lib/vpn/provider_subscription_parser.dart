@@ -10,24 +10,55 @@ class ProviderSubscriptionParser {
     }
     final input = body.trim();
     if (input.isEmpty) return const [];
-    String payload = input;
-    if (!input.startsWith('{') && !input.contains('://')) {
+
+    dynamic decoded;
+    var payload = input;
+    if (input.startsWith('{')) {
+      try {
+        decoded = jsonDecode(input);
+      } on FormatException {
+        throw const FormatException('Invalid subscription JSON.');
+      }
+      if (decoded is Map && decoded['payload'] is String) {
+        final encoded = (decoded['payload'] as String).trim();
+        if (encoded.length > 4 * 1024 * 1024) {
+          throw const FormatException('Encoded subscription exceeds size limit.');
+        }
+        try {
+          payload = utf8.decode(base64.decode(base64.normalize(encoded)));
+        } on FormatException {
+          throw const FormatException('Invalid base64 subscription payload.');
+        }
+        decoded = null;
+      }
+    } else if (!input.contains('://')) {
       try {
         payload = utf8.decode(base64.decode(base64.normalize(input)));
       } on FormatException {
         throw const FormatException('Unsupported subscription encoding.');
       }
     }
+
+    if (decoded == null && payload.trimLeft().startsWith('{')) {
+      try {
+        decoded = jsonDecode(payload);
+      } on FormatException {
+        throw const FormatException('Invalid subscription payload JSON.');
+      }
+    }
+
     Iterable<dynamic> candidates;
-    if (payload.trimLeft().startsWith('{')) {
-      final json = jsonDecode(payload);
-      if (json is! Map || json['servers'] is! List) {
+    if (decoded is Map) {
+      if (decoded['servers'] is! List) {
         throw const FormatException('Expected servers array.');
       }
-      candidates = json['servers'] as List;
+      candidates = decoded['servers'] as List;
+    } else if (decoded is List) {
+      candidates = decoded;
     } else {
       candidates = payload.split(RegExp(r'\r?\n'));
     }
+
     if (candidates.length > 10000) {
       throw const FormatException('Too many subscription entries.');
     }
@@ -35,7 +66,11 @@ class ProviderSubscriptionParser {
     final result = <String>[];
     for (final item in candidates) {
       if (item is Map && item['enabled'] == false) continue;
-      final raw = item is String ? item : item is Map ? item['url'] : null;
+      final raw = item is String
+          ? item
+          : item is Map
+              ? (item['link'] ?? item['url'])
+              : null;
       if (raw is! String || raw.length > 8192) continue;
       final link = raw.trim();
       final uri = Uri.tryParse(link);
