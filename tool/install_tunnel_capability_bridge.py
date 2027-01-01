@@ -116,6 +116,22 @@ dependencies {
 }
 """
 gradle.write_text(g)
+settings = root.parent.parent / "settings.gradle.kts"
+if settings.exists():
+    settings_text = settings.read_text()
+    marker = "dependencyResolutionManagement {"
+    if marker not in settings_text:
+        raise SystemExit("Generated settings.gradle.kts has no dependencyResolutionManagement block")
+    if "repo.rikka.dev" not in settings_text:
+        settings_text = settings_text.replace(
+            marker,
+            marker + '\\n    repositories {\\n        maven { url = uri("https://repo.rikka.dev") }\\n    }',
+            1,
+        )
+    settings.write_text(settings_text)
+else:
+    raise SystemExit("Generated Android settings.gradle.kts is missing")
+
 manifest = root / "AndroidManifest.xml"
 m = manifest.read_text()
 m = m.replace("<application", """<uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
