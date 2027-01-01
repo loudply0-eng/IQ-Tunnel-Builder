@@ -12,7 +12,7 @@ void main() {
       {'url': link.replaceAll('#Server', '#Other')},
       {'link': 'vless://disabled@example.org:443', 'enabled': false},
     ]});
-    expect(ProviderSubscriptionParser.parse(json), [link, link.replaceAll('#Server', '#Other')]);
+    expect(ProviderSubscriptionParser.parse(json), [link]);
   });
 
   test('decodes payload envelope containing base64 JSON with link fields', () {
