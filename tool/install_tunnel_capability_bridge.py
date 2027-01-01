@@ -101,7 +101,7 @@ replacement = """class MainActivity: FlutterActivity() {
     }
 }"""
 activity.write_text(re.sub(marker, lambda _: replacement, s))
-gradle = root.parent / "build.gradle.kts"
+gradle = root.parent.parent / "build.gradle.kts"
 g = gradle.read_text()
 if "dev.rikka.shizuku:api:" in g:
     raise SystemExit("Shizuku dependencies already configured")
