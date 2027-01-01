@@ -1212,7 +1212,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           await response.stream.drain<void>();
           throw const FormatException('حجم الاشتراك أكبر من الحد المسموح.');
         }
-        final bytes = <int>[]
+        final bytes = <int>[];
         var totalBytes = 0;
         await for (final chunk in response.stream.timeout(const Duration(seconds: 20))) {
           totalBytes += chunk.length;
