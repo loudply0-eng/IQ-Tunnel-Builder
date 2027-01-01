@@ -28,7 +28,7 @@ void main() {
   });
 
   test('supports plain base64 link list', () {
-    final encoded = base64.encode(utf8.encode('$link\\n'));
+    final encoded = base64.encode(utf8.encode('$link\n'));
     expect(ProviderSubscriptionParser.parse(encoded), [link]);
   });
 
