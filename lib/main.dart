@@ -1212,16 +1212,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           await response.stream.drain<void>();
           throw const FormatException('حجم الاشتراك أكبر من الحد المسموح.');
         }
-        final bytes = BytesBuilder(copy: false);
+        final bytes = <int>[]
         var totalBytes = 0;
         await for (final chunk in response.stream.timeout(const Duration(seconds: 20))) {
           totalBytes += chunk.length;
           if (totalBytes > 4 * 1024 * 1024) {
             throw const FormatException('حجم الاشتراك أكبر من الحد المسموح.');
           }
-          bytes.add(chunk);
+          bytes.addAll(chunk);
         }
-        final body = utf8.decode(bytes.takeBytes());
+        final body = utf8.decode(bytes);
         final links = ProviderSubscriptionParser.parse(body);
         if (links.isEmpty) {
           throw const FormatException('مصدر الاشتراك لم يرجع أي روابط VPN صالحة؛ تم الاحتفاظ بالقائمة القديمة.');
