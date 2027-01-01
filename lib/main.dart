@@ -1190,6 +1190,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Future<void> _refreshProviderSubscription({bool silent = false}) async {
     if (_refreshingProvider) return;
     _refreshingProvider = true;
+    if (mounted) setState(() {});
     try {
       await _profilesLoadFuture;
       final uri = Uri.parse(v2ShizziSubscriptionUrl);
@@ -1227,7 +1228,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           throw const FormatException('مصدر الاشتراك لم يرجع أي روابط VPN صالحة؛ تم الاحتفاظ بالقائمة القديمة.');
         }
         final profiles = await _profileStore.readAll();
-        profiles.removeWhere((profile) => profile['provider_source'] == 'v2shizzi');
+        profiles.removeWhere((profile) =>
+            profile['provider_source'] == 'v2shizzi' &&
+            profile['id']?.toString() != activeProfileId);
         final now = DateTime.now().toUtc().toIso8601String();
         for (var index = 0; index < links.length; index++) {
           profiles.add({
@@ -1254,6 +1257,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (mounted && !silent) _showMessage('تعذر تحديث اشتراك V2Shizzi: $error');
     } finally {
       _refreshingProvider = false;
+      if (mounted) setState(() {});
     }
   }
 
