@@ -17,11 +17,13 @@ import 'app_theme.dart';
 import 'openwrt/openwrt_page.dart';
 import 'security/encrypted_profile_store.dart';
 import 'vpn/libxray_vpn_engine.dart';
+import 'vpn/provider_subscription_parser.dart';
 import 'vpn/tunnel_sharing_setup_page.dart';
 import 'vpn/vpn_engine.dart';
 import 'update/android_package_installer.dart';
 import 'security/encrypted_vault.dart';
 
+const v2ShizziSubscriptionUrl = 'https://updates.mrsuohib.online:9443/v2ray-subscription.json';
 const updateManifestUrl = String.fromEnvironment('UPDATE_MANIFEST_URL', defaultValue: 'https://mahmoudaljuorany.store/updates/iq-tunnel/manifest.json');
 const updatePublicKeyBase64 = String.fromEnvironment('UPDATE_PUBLIC_KEY', defaultValue: '4eOsYpXniRBp1ZTJjq5c3HbDW8tCvWbv1fr5PLVl+sk=');
 
@@ -970,6 +972,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   StreamSubscription<VpnTrafficStats>? _tunnelStatsSubscription;
   bool _updateNotificationsInitialized = false;
   DateTime? _lastAutomaticUpdateCheck;
+  DateTime? _lastProviderRefresh;
+  bool _refreshingProvider = false;
 
   @override
   void initState() {
@@ -978,6 +982,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _loadLanguage();
     WidgetsBinding.instance.addObserver(this);
     _profilesLoadFuture = _loadProfiles();
+    _profilesLoadFuture.then((_) {
+      if (mounted) unawaited(_refreshProviderSubscription(silent: true));
+    });
     // Initialize the Dart VPN adapter only after the first frame.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_initializeVpnEngine());
@@ -999,10 +1006,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed || !_updateNotificationsInitialized) {
-      return;
+    if (state != AppLifecycleState.resumed) return;
+    if (_updateNotificationsInitialized) unawaited(_refreshUpdateNotificationsAndCheck());
+    final lastProviderRefresh = _lastProviderRefresh;
+    if (lastProviderRefresh == null ||
+        DateTime.now().difference(lastProviderRefresh) >= const Duration(hours: 6)) {
+      unawaited(_refreshProviderSubscription(silent: true));
     }
-    unawaited(_refreshUpdateNotificationsAndCheck());
   }
 
   Future<void> _refreshUpdateNotificationsAndCheck() async {
@@ -1173,6 +1183,77 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (mounted) setState(() => savedProfiles = profiles);
     } catch (error) {
       if (mounted) _showMessage('تعذر قراءة ملفات الاتصال المشفّرة: $error');
+    }
+  }
+
+
+  Future<void> _refreshProviderSubscription({bool silent = false}) async {
+    if (_refreshingProvider) return;
+    _refreshingProvider = true;
+    try {
+      await _profilesLoadFuture;
+      final uri = Uri.parse(v2ShizziSubscriptionUrl);
+      if (uri.scheme != 'https' || uri.host.isEmpty || uri.userInfo.isNotEmpty) {
+        throw const FormatException('مصدر الاشتراك يجب أن يكون HTTPS صالحاً.');
+      }
+      final client = http.Client();
+      try {
+        final request = http.Request('GET', uri)..followRedirects = false;
+        final response = await client.send(request).timeout(const Duration(seconds: 20));
+        if (response.isRedirect) {
+          await response.stream.drain<void>();
+          throw const HttpException('تم رفض إعادة توجيه مصدر الاشتراك لأسباب أمنية.');
+        }
+        if (response.statusCode != 200) {
+          await response.stream.drain<void>();
+          throw HttpException('مصدر الاشتراك ردّ برمز HTTP ${response.statusCode}.');
+        }
+        if (response.contentLength != null && response.contentLength! > 4 * 1024 * 1024) {
+          await response.stream.drain<void>();
+          throw const FormatException('حجم الاشتراك أكبر من الحد المسموح.');
+        }
+        final bytes = BytesBuilder(copy: false);
+        var totalBytes = 0;
+        await for (final chunk in response.stream.timeout(const Duration(seconds: 20))) {
+          totalBytes += chunk.length;
+          if (totalBytes > 4 * 1024 * 1024) {
+            throw const FormatException('حجم الاشتراك أكبر من الحد المسموح.');
+          }
+          bytes.add(chunk);
+        }
+        final body = utf8.decode(bytes.takeBytes());
+        final links = ProviderSubscriptionParser.parse(body);
+        if (links.isEmpty) {
+          throw const FormatException('مصدر الاشتراك لم يرجع أي روابط VPN صالحة؛ تم الاحتفاظ بالقائمة القديمة.');
+        }
+        final profiles = await _profileStore.readAll();
+        profiles.removeWhere((profile) => profile['provider_source'] == 'v2shizzi');
+        final now = DateTime.now().toUtc().toIso8601String();
+        for (var index = 0; index < links.length; index++) {
+          profiles.add({
+            'id': 'v2shizzi-${index + 1}-${DateTime.now().microsecondsSinceEpoch}',
+            'name': 'V2Shizzi • Server ${index + 1}',
+            'format': 'vless-provider-subscription',
+            'provider_source': 'v2shizzi',
+            'imported_at': now,
+            'payload': links[index],
+          });
+        }
+        await _profileStore.writeAll(profiles);
+        _lastProviderRefresh = DateTime.now();
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setInt('v2shizzi_subscription_last_refresh', _lastProviderRefresh!.millisecondsSinceEpoch);
+        if (mounted) {
+          setState(() => savedProfiles = profiles);
+          if (!silent) _showMessage('تم تحديث اشتراك V2Shizzi: ${links.length} سيرفر.');
+        }
+      } finally {
+        client.close();
+      }
+    } catch (error) {
+      if (mounted && !silent) _showMessage('تعذر تحديث اشتراك V2Shizzi: $error');
+    } finally {
+      _refreshingProvider = false;
     }
   }
 
@@ -1613,6 +1694,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         ),
                       ),
                       const SizedBox(height: 12),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          onPressed: _refreshingProvider ? null : () => _refreshProviderSubscription(),
+                          icon: _refreshingProvider
+                              ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                              : const Icon(Icons.sync_rounded),
+                          label: Text(_refreshingProvider ? 'جارٍ تحديث اشتراك V2Shizzi...' : 'تحديث سيرفرات V2Shizzi تلقائياً'),
+                        ),
+                      ),
                       const SizedBox(height: 10),
                       SizedBox(
                         width: double.infinity,
