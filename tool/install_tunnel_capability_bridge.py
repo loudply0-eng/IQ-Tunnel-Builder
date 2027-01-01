@@ -120,25 +120,36 @@ settings = root.parent.parent.parent / "settings.gradle.kts"
 if settings.exists():
     settings_text = settings.read_text()
     marker = "dependencyResolutionManagement {"
-    if marker not in settings_text:
-        raise SystemExit("Generated settings.gradle.kts has no dependencyResolutionManagement block")
     if "repo.rikka.dev" not in settings_text:
-        management_index = settings_text.find(marker)
-        repositories_index = settings_text.find("repositories {", management_index)
-        if repositories_index >= 0:
-            insert_at = repositories_index + len("repositories {")
-            settings_text = (
-                settings_text[:insert_at]
-                + '\n        maven { url = uri("https://repo.rikka.dev") }'
-                + settings_text[insert_at:]
-            )
+        if marker in settings_text:
+            management_index = settings_text.find(marker)
+            repositories_index = settings_text.find("repositories {", management_index)
+            if repositories_index >= 0:
+                insert_at = repositories_index + len("repositories {")
+                settings_text = (
+                    settings_text[:insert_at]
+                    + '\n        maven { url = uri("https://repo.rikka.dev") }'
+                    + settings_text[insert_at:]
+                )
+            else:
+                insert_at = management_index + len(marker)
+                settings_text = (
+                    settings_text[:insert_at]
+                    + '\n    repositories { google(); mavenCentral(); maven { url = uri("https://repo.rikka.dev") } }'
+                    + settings_text[insert_at:]
+                )
         else:
-            insert_at = management_index + len(marker)
-            settings_text = (
-                settings_text[:insert_at]
-                + '\n    repositories { maven { url = uri("https://repo.rikka.dev") } }'
-                + settings_text[insert_at:]
-            )
+            settings_text += """
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+        maven { url = uri("https://repo.rikka.dev") }
+    }
+}
+"""
     settings.write_text(settings_text)
 else:
     raise SystemExit("Generated Android settings.gradle.kts is missing")
