@@ -100,11 +100,11 @@ jobs:
           # Flutter's generated root build script declares project-level Google
           # and Maven Central repositories. The generated settings file uses
           # PREFER_SETTINGS, so keep the repositories exclusively in settings.
-          pattern = r"(?ms)^allprojects\\s*\\{\\s*repositories\\s*\\{.*?^\\s*\\}\\s*\\}\\s*"
+          pattern = r"(?ms)^allprojects\s*\{\s*repositories\s*\{.*?^\s*\}\s*\}\s*"
           updated, count = re.subn(pattern, "", source, count=1)
           if count != 1:
               raise SystemExit("Expected exactly one generated allprojects.repositories block")
-          if re.search(r"(?m)^\\s*allprojects\\s*\\{", updated):
+          if re.search(r"(?m)^\s*allprojects\s*\{", updated):
               raise SystemExit("Unexpected additional allprojects block remains")
           p.write_text(updated)
           PY
