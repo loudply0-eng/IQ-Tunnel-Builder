@@ -89,23 +89,22 @@ jobs:
         run: |
           flutter create --platforms=android --project-name iq_tunnel --org com.iqtunnel /tmp/iq_tunnel_scaffold
           cp -a /tmp/iq_tunnel_scaffold/android ./android
-      - name: Keep Android repositories centralized in settings.gradle.kts
+      - name: Configure repositories for the Flutter Gradle plugin
         run: |
           set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path
           import re
-          p = Path("android/build.gradle.kts")
+          p = Path("android/settings.gradle.kts")
           source = p.read_text()
-          # Flutter's generated root build script declares project-level Google
-          # and Maven Central repositories. The generated settings file uses
-          # PREFER_SETTINGS, so keep the repositories exclusively in settings.
-          pattern = r"(?ms)^allprojects\s*\{\s*repositories\s*\{.*?^\s*\}\s*\}\s*"
-          updated, count = re.subn(pattern, "", source, count=1)
+          pattern = r"RepositoriesMode\.PREFER_SETTINGS"
+          updated, count = re.subn(pattern, "RepositoriesMode.PREFER_PROJECT", source, count=1)
           if count != 1:
-              raise SystemExit("Expected exactly one generated allprojects.repositories block")
-          if re.search(r"(?m)^\s*allprojects\s*\{", updated):
-              raise SystemExit("Unexpected additional allprojects block remains")
+              raise SystemExit("Expected exactly one PREFER_SETTINGS repository mode in generated settings.gradle.kts")
+          if "RepositoriesMode.PREFER_SETTINGS" in updated:
+              raise SystemExit("PREFER_SETTINGS remains in generated settings.gradle.kts")
+          if "RepositoriesMode.PREFER_PROJECT" not in updated:
+              raise SystemExit("PREFER_PROJECT was not configured")
           p.write_text(updated)
           PY
       - name: Configure Android Gradle compatibility
